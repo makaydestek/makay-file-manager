@@ -8,7 +8,7 @@ import 'package:ftpconnect/ftpconnect.dart';
 
 import 'remote_service.dart';
 
-/// Kalıcı FTP oturumu — F Dosya Yöneticisi tarzı hızlı/stabil gezinme.
+/// Kalıcı FTP/FTPS oturumu — F Dosya Yöneticisi tarzı hızlı/stabil gezinme.
 ///
 /// Kritik noktalar (F-FM ile aynı mantık):
 /// 1. Kontrol kanalı açık kalır (her klasörde yeniden LOGIN yok).
@@ -16,15 +16,23 @@ import 'remote_service.dart';
 /// 3. PASV adresi 0.0.0.0 / yanlış IP ise kontrol bağlantı host'u kullanılır.
 /// 4. MLSD → LIST yedeği; `total` ve bozuk satırlar atlanır.
 /// 5. Dizin listesi kısa süreli önbellekte tutulur (geri navigasyon anında).
+/// 6. FTPS (AUTH TLS + PROT P): kontrol ve veri kanalları şifrelenir.
 class FtpSession {
-  FtpSession._(this._socket, this._iterator, this.location, this._peerHost);
+  FtpSession._(this._socket, this._iterator, this.location, this._peerHost,
+      this._useTls);
 
-  final Socket _socket;
-  final StreamIterator<List<int>> _iterator;
+  /// Kontrol soketi (FTPS'te TLS sonrası güvenli soket olur).
+  Socket _socket;
+
+  /// Soket akışının yineleyicisi (TLS sonrası yeniden oluşturulur).
+  StreamIterator<List<int>> _iterator;
   final RemoteLocation location;
 
   /// Kontrol soketinin bağlandığı gerçek IP/host (PASV düzeltmesi için).
   final String _peerHost;
+
+  /// FTPS aktif mi? Kontrol ve veri kanalları TLS ile şifrelenir.
+  final bool _useTls;
 
   var _remainder = <int>[];
   String _cwd = '';
@@ -49,11 +57,20 @@ class FtpSession {
         ? 'guest@'
         : loc.password;
     final host = loc.cleanHost;
-    final socket = await Socket.connect(
-      host,
-      loc.effectivePort,
-      timeout: const Duration(seconds: 15),
-    );
+    Socket socket;
+    if (loc.useTls) {
+      socket = await SecureSocket.connect(
+        host,
+        loc.effectivePort,
+        timeout: const Duration(seconds: 15),
+      );
+    } else {
+      socket = await Socket.connect(
+        host,
+        loc.effectivePort,
+        timeout: const Duration(seconds: 15),
+      );
+    }
     socket.setOption(SocketOption.tcpNoDelay, true);
     final peer = socket.remoteAddress.address;
     final session = FtpSession._(
@@ -61,13 +78,25 @@ class FtpSession {
       StreamIterator<List<int>>(socket),
       loc,
       peer.isNotEmpty ? peer : host,
+      loc.useTls,
     );
     try {
       await session._readReply(); // 220
-      await session._command('USER $user');
-      final passReply = await session._command('PASS $pass');
-      if (passReply.code >= 400) {
-        throw FTPConnectException('FTP giriş başarısız', passReply.message);
+      // FTPS (port 990): SecureSocket.connect ile TLS zaten kuruldu.
+      if (session._useTls) {
+        await session._command('USER $user');
+        final passReply = await session._command('PASS $pass');
+        if (passReply.code >= 400) {
+          throw FTPConnectException('FTPS giriş başarısız', passReply.message);
+        }
+        // PROT P: veri kanalı da şifrelenir.
+        await session._command('PROT P');
+      } else {
+        await session._command('USER $user');
+        final passReply = await session._command('PASS $pass');
+        if (passReply.code >= 400) {
+          throw FTPConnectException('FTP giriş başarısız', passReply.message);
+        }
       }
       try {
         await session._command('OPTS UTF8 ON');
@@ -463,11 +492,24 @@ class FtpSession {
       dataHost = _fixPasvHost(parsed.$1);
     }
 
-    final data = await Socket.connect(
-      dataHost,
-      dataPort,
-      timeout: const Duration(seconds: 25),
-    );
+    final Socket data;
+    if (_useTls) {
+      data = await SecureSocket.connect(
+        dataHost,
+        dataPort,
+        timeout: const Duration(seconds: 25),
+      );
+    } else {
+      data = await Socket.connect(
+        dataHost,
+        dataPort,
+        timeout: const Duration(seconds: 25),
+      );
+    }
+    // FTPS: PROT P ile veri kanalı da şifrelenir (SecureSocket zaten TLS'li).
+    if (_useTls) {
+      await _command('PROT P');
+    }
     _FtpReply? start;
     try {
       var skipRemaining = 0;

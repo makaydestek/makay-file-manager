@@ -546,12 +546,13 @@ class _RemoteFormDialogState extends State<RemoteFormDialog> {
   late final TextEditingController _startPath;
   late String _type;
   bool _testing = false;
+  bool _useTls = false;
 
-  static int _defaultPort(String type) => switch (type) {
+  static int _defaultPort(String type, {bool useTls = false}) => switch (type) {
         'sftp' => 22,
         'smb' => 445,
         'webdav' => 80,
-        _ => 21,
+        _ => useTls ? 990 : 21,
       };
 
   @override
@@ -566,6 +567,7 @@ class _RemoteFormDialogState extends State<RemoteFormDialog> {
     _username = TextEditingController(text: d?.username ?? '');
     _password = TextEditingController(text: d?.password ?? '');
     _startPath = TextEditingController(text: d?.startPath ?? '/');
+    _useTls = d?.useTls ?? false;
   }
 
   @override
@@ -584,11 +586,12 @@ class _RemoteFormDialogState extends State<RemoteFormDialog> {
         name: _name.text.trim().isEmpty ? _host.text.trim() : _name.text.trim(),
         host: _host.text.trim(),
         type: _type,
-        port: int.tryParse(_port.text) ?? _defaultPort(_type),
+        port: int.tryParse(_port.text) ?? _defaultPort(_type, useTls: _useTls),
         username: _username.text.trim(),
         password: _password.text,
         share: _share.text.trim(),
         startPath: _startPath.text.trim().isEmpty ? '/' : _startPath.text.trim(),
+        useTls: _useTls,
       );
 
   Future<void> _test() async {
@@ -702,11 +705,25 @@ class _RemoteFormDialogState extends State<RemoteFormDialog> {
                       helperText: switch (_type) {
                         'sftp' => 'Varsayılan 22',
                         'smb' => 'Varsayılan 445',
-                        _ => 'Varsayılan 21',
+                        _ => _useTls ? 'FTPS varsayılan 990' : 'Varsayılan 21',
                       },
                     ),
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.next,
+                  ),
+                ],
+                if (!isSmb && !isWebDav && _type == 'ftp') ...[
+                  const SizedBox(height: 12),
+                  ListTile(
+                    leading: Checkbox(
+                      value: _useTls,
+                      onChanged: (v) => setState(() => _useTls = v ?? false),
+                    ),
+                    title: const Text('FTPS (AUTH TLS + PROT P)'),
+                    subtitle: const Text(
+                      'Kontrol ve veri kanalları TLS ile şifrelenir',
+                      style: TextStyle(fontSize: 12),
+                    ),
                   ),
                 ],
                 if (isSmb) ...[

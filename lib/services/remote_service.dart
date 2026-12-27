@@ -18,6 +18,7 @@ class RemoteLocation {
     this.password = '',
     this.startPath = '/',
     this.share = '',
+    this.useTls = false,
   });
 
   /// Bağlantı türü: 'ftp', 'sftp' (SSH), 'smb' veya 'webdav'.
@@ -34,16 +35,23 @@ class RemoteLocation {
   /// SMB paylaşım adı (yalnızca 'smb' türünde; ör. 'Paylasim' veya 'C$').
   final String share;
 
+  /// FTPS (FTP over TLS) kullanılsın mı? AUTH TLS + PROT P.
+  final bool useTls;
+
   bool get isSftp => type == 'sftp';
   bool get isSmb => type == 'smb';
   bool get isWebDav => type == 'webdav';
+  bool get isFtps => type == 'ftp' && useTls;
+
+  /// FTPS aktifse varsayılan port 990, değilse [port] kullanılır.
+  int get ftpsDefaultPort => useTls ? 990 : port;
 
   /// Türkçe tür etiketi.
   String get typeLabel => switch (type) {
         'sftp' => 'SFTP',
         'smb' => 'SMB',
         'webdav' => 'WebDAV',
-        _ => 'FTP',
+        _ => useTls ? 'FTPS' : 'FTP',
       };
 
   /// Şema / yol / port içeren yapıştırmalardan yalnız host adı.
@@ -57,6 +65,7 @@ class RemoteLocation {
   /// Yapıştırmadan çıkarılan port (yoksa [port]).
   int get effectivePort {
     if (isWebDav) return port;
+    if (useTls) return port == 21 ? 990 : port;
     final parsed = FtpClientService.parseHostPort(host);
     return parsed.$2 ?? port;
   }
@@ -71,6 +80,7 @@ class RemoteLocation {
         if (includePassword) 'password': password,
         'startPath': startPath,
         'share': share,
+        'useTls': useTls,
       };
 
   /// Şifre deposu anahtarı (tür+host+port+kullanıcı+paylaşım+ad).
@@ -86,6 +96,7 @@ class RemoteLocation {
         password: (json['password'] as String?) ?? '',
         startPath: (json['startPath'] as String?) ?? '/',
         share: (json['share'] as String?) ?? '',
+        useTls: (json['useTls'] as bool?) ?? false,
       );
 
   /// Alanları güncelleyerek kopya üretir (düzenleme / yeniden adlandırma).
@@ -98,6 +109,7 @@ class RemoteLocation {
     String? password,
     String? startPath,
     String? share,
+    bool? useTls,
   }) =>
       RemoteLocation(
         name: name ?? this.name,
@@ -108,6 +120,7 @@ class RemoteLocation {
         password: password ?? this.password,
         startPath: startPath ?? this.startPath,
         share: share ?? this.share,
+        useTls: useTls ?? this.useTls,
       );
 }
 
@@ -201,6 +214,7 @@ class FtpClientService {
       port: loc.effectivePort,
       user: user,
       pass: pass,
+      securityType: loc.useTls ? SecurityType.ftps : SecurityType.ftp,
       timeout: 12,
       // LIST her FTP sunucusunda çalışır (MLSD her yerde yok).
       listCommand: ListCommand.list,
