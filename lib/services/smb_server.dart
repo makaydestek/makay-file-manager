@@ -42,7 +42,7 @@ class MiniSmbServer {
   bool get running => _control != null;
   ServerSocket? _control;
   final _log = StreamController<String>.broadcast();
-  final _random = Random.secure();
+  final random = Random.secure();
 
   /// Etkin istemci soketleri (`stop()` hepsini kapatır).
   final _clients = <Socket>{};
@@ -53,25 +53,40 @@ class MiniSmbServer {
   /// "boş port bul → kapat → bağlan" yarışını tamamen ortadan kaldırır.
   int get boundPort => _control?.port ?? port;
 
-  /// Sunucu günlüğü (ekranda gösterilir).
+  /// Sunucu günlüğü akışı (ekranda gösterilir).
   Stream<String> get log => _log.stream;
+
+  /// Günlüğe satır ekler (`SmbSession` tarafından çağrılır).
+  void addLog(String message) => _log.add(message);
 
   Future<void> start() async {
     if (running) return;
     final control = await ServerSocket.bind(InternetAddress.anyIPv4, port);
     _control = control;
-    _log.add('SMB2 sunucusu başladı: port ${control.port}, paylaşım: '
+    addLog('SMB2 sunucusu başladı: port ${control.port}, paylaşım: '
         '\\\\$shareName');
     // Dinleyici düzeyindeki soket hataları asla süreci sonlandırmamalı:
     // onError'a ulaşmayan geç hatalar bölgeye düşer ve burada yutulur.
     runZonedGuarded<void>(() {
       control.listen(
         (socket) => unawaited(_handleClient(socket)),
-        onError: (Object e) => _log.add('SMB dinleyici hatası: $e'),
+        onError: (Object e) => addLog('SMB dinleyici hatası: $e'),
       );
     }, (Object e, StackTrace s) {
-      _log.add('SMB dinleyici hatası (yutuldu): $e');
+      addLog('SMB dinleyici hatası (yutuldu): $e');
     });
+  }
+
+  Future<void> _handleClient(Socket socket) async {
+    _clients.add(socket);
+    try {
+      await SmbSession(this, socket).run();
+    } catch (_) {
+      // Kapanan bağlantılar yutulur.
+    } finally {
+      _clients.remove(socket);
+      socket.destroy();
+    }
   }
 
   Future<void> stop() async {
@@ -88,23 +103,11 @@ class MiniSmbServer {
       } catch (_) {}
     }
     _clients.clear();
-    _log.add('SMB sunucusu durdu.');
-  }
-
-  Future<void> _handleClient(Socket socket) async {
-    final session = _SmbSession(this, socket);
-    try {
-      await session.run();
-    } catch (_) {
-      // Kapanan bağlantılar yutulur.
-    } finally {
-      _clients.remove(socket);
-      socket.destroy();
-    }
+    addLog('SMB sunucusu durdu.');
   }
 
   Uint8List randomFileId() =>
-      Uint8List.fromList(List.generate(16, (_) => _random.nextInt(256)));
+      Uint8List.fromList(List.generate(16, (_) => random.nextInt(256)));
 }
 
 // ---------------------------------------------------------------------------
@@ -164,120 +167,12 @@ final Uint8List _spnegoInit = Uint8List.fromList([
   0xa1, 0x12, 0x30, 0x10, 0xa0, 0x0e, 0x30, 0x0c, //
   ..._ntlmOid,
 ]);
-
-// ---------------------------------------------------------------------------
-// Bayt yardımcıları
-// ---------------------------------------------------------------------------
-
-class _Buf {
-  final _b = BytesBuilder();
-
-  void u8(int v) => _b.addByte(v & 0xff);
-  void u16(int v) {
-    _b.addByte(v & 0xff);
-    _b.addByte((v >> 8) & 0xff);
-  }
-
-  void u32(int v) {
-    for (var i = 0; i < 4; i++) {
-      _b.addByte((v >> (8 * i)) & 0xff);
-    }
-  }
-
-  void u64(int v) {
-    for (var i = 0; i < 8; i++) {
-      _b.addByte((v >> (8 * i)) & 0xff);
-    }
-  }
-
-  void bytes(List<int> d) => _b.add(d);
-  void zeros(int n) => _b.add(List.filled(n, 0));
-  void utf16(String s) =>
-      _b.add(Uint16List.fromList(s.codeUnits).buffer.asUint8List());
-  int get length => _b.length;
-  Uint8List take() => _b.takeBytes();
-}
-
-class _Reader {
-  _Reader(this._data) : _bd = ByteData.sublistView(_data);
-
-  final Uint8List _data;
-  final ByteData _bd;
-  int off = 0;
-
-  int u8() => _bd.getUint8(off++);
-  int u16() {
-    final v = _bd.getUint16(off, Endian.little);
-    off += 2;
-    return v;
-  }
-
-  int u32() {
-    final v = _bd.getUint32(off, Endian.little);
-    off += 4;
-    return v;
-  }
-
-  int u64() {
-    final v = _bd.getUint64(off, Endian.little);
-    off += 8;
-    return v;
-  }
-
-  Uint8List take(int n) {
-    final v = Uint8List.sublistView(_data, off, off + n);
-    off += n;
-    return v;
-  }
-
-  /// Belirtilen konumdan UTF-16LE metin okur (imetçiyi ilerletmez).
-  String utf16At(int offset, int n) {
-    final codes = <int>[];
-    final view = ByteData.sublistView(_data, offset, offset + n);
-    for (var i = 0; i < n; i += 2) {
-      codes.add(view.getUint16(i, Endian.little));
-    }
-    return String.fromCharCodes(codes);
-  }
-}
-
-int _filetime(DateTime dt) =>
-    (dt.microsecondsSinceEpoch + 11644473600000000) * 10;
-
-String _hex(List<int> bytes) =>
-    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-
-// ---------------------------------------------------------------------------
-// Dizin girdisi ve tutamaç modelleri
-// ---------------------------------------------------------------------------
-
-class _DirItem {
-  _DirItem(this.name, this.isDir, this.entity, this.stat);
-
-  final String name;
-  final bool isDir;
-  final FileSystemEntity entity;
-  final FileStat stat;
-}
-
-class _SmbHandle {
-  _SmbHandle(this.entity, this.isDir);
-
-  FileSystemEntity entity;
-  final bool isDir;
-  bool deleteOnClose = false;
-
-  /// Dizin gezinme durumu (QUERY_DIRECTORY imleci).
-  List<_DirItem>? listing;
-  int cursor = 0;
-}
-
-// ---------------------------------------------------------------------------
-// Oturum
-// ---------------------------------------------------------------------------
-
-class _SmbSession {
-  _SmbSession(this.server, this.socket);
+/// Gömülü SMB2 sunucusuna bağlı tek bir istemci oturumu.
+///
+/// NTLMv2 kimlik doğrulaması gerektirir; `MiniSmbServer` üzerinden
+/// kimlik bilgileri ve kök yol alınır.
+class SmbSession {
+  SmbSession(this.server, this.socket);
 
   final MiniSmbServer server;
   final Socket socket;
@@ -375,7 +270,7 @@ class _SmbSession {
     // SETINFO gönderilerek kimlik doğrulamanın baypas edilmesini engeller.)
     if (_authRequiredCommands.contains(command) &&
         (!_authenticated || !_treeConnected)) {
-      server._log.add(
+      server.addLog(
           'Reddedildi: kimliği doğrulanmamış oturumdan komut '
           '0x${command.toRadixString(16)}.');
       return _statusMsg(command, _statusAccessDenied, messageId,
@@ -415,7 +310,7 @@ class _SmbSession {
         return _statusMsg(command, _statusSuccess, messageId,
             creditCharge: creditCharge, creditReq: creditReq, treeId: 0);
       default:
-        server._log.add(
+        server.addLog(
             'Desteklenmeyen SMB komutu: 0x${command.toRadixString(16)} '
             '(session=$sessionId)');
         return _statusMsg(command, _statusNotSupported, messageId,
@@ -514,7 +409,7 @@ class _SmbSession {
             expectedPassword: server.password,
           );
       if (!ok) {
-        server._log.add('SMB oturum reddedildi (yanlış kullanıcı/şifre).');
+        server.addLog('SMB oturum reddedildi (yanlış kullanıcı/şifre).');
         _authFailures++;
         body.u16(9);
         body.u16(0);
@@ -525,7 +420,7 @@ class _SmbSession {
             body: body.take());
         // Kaba kuvvet koruması: eşik aşılınca bağlantı kapatılır.
         if (_authFailures >= _maxAuthFailures) {
-          server._log.add('SMB: çok fazla hatalı giriş — bağlantı kapatıldı.');
+          server.addLog('SMB: çok fazla hatalı giriş — bağlantı kapatıldı.');
           _closeAfterReply = true;
         }
         return deny;
@@ -543,7 +438,7 @@ class _SmbSession {
 
     // Faz-1: oturuma özel NTLM Tip-2 meydanı.
     final challenge = Uint8List.fromList(
-        List.generate(8, (_) => server._random.nextInt(256)));
+        List.generate(8, (_) => server.random.nextInt(256)));
     _serverChallenge = challenge;
     final spnego = spnegoChallengeToken(ntlmType2(challenge));
     body.u16(9);
@@ -1223,8 +1118,114 @@ class _SmbSession {
   }
 }
 
+/// SMB2 protokolü için bayt yazan yardımcı arabellek.
+class _Buf {
+  final _b = BytesBuilder();
+
+  void u8(int v) => _b.addByte(v & 0xff);
+  void u16(int v) {
+    _b.addByte(v & 0xff);
+    _b.addByte((v >> 8) & 0xff);
+  }
+
+  void u32(int v) {
+    for (var i = 0; i < 4; i++) {
+      _b.addByte((v >> (8 * i)) & 0xff);
+    }
+  }
+
+  void u64(int v) {
+    for (var i = 0; i < 8; i++) {
+      _b.addByte((v >> (8 * i)) & 0xff);
+    }
+  }
+
+  void bytes(List<int> d) => _b.add(d);
+  void zeros(int n) => _b.add(List.filled(n, 0));
+  void utf16(String s) =>
+      _b.add(Uint16List.fromList(s.codeUnits).buffer.asUint8List());
+  int get length => _b.length;
+  Uint8List take() => _b.takeBytes();
+}
+
+/// SMB2 paketlerinden bayt okuyan yardımcı sınıf.
+class _Reader {
+  _Reader(this._data) : _bd = ByteData.sublistView(_data);
+
+  final Uint8List _data;
+  final ByteData _bd;
+  int off = 0;
+
+  int u8() => _bd.getUint8(off++);
+  int u16() {
+    final v = _bd.getUint16(off, Endian.little);
+    off += 2;
+    return v;
+  }
+
+  int u32() {
+    final v = _bd.getUint32(off, Endian.little);
+    off += 4;
+    return v;
+  }
+
+  int u64() {
+    final v = _bd.getUint64(off, Endian.little);
+    off += 8;
+    return v;
+  }
+
+  Uint8List take(int n) {
+    final v = Uint8List.sublistView(_data, off, off + n);
+    off += n;
+    return v;
+  }
+
+  /// Belirtilen konumdan UTF-16LE metin okur (imetçiyi ilerletmez).
+  String utf16At(int offset, int n) {
+    final codes = <int>[];
+    final view = ByteData.sublistView(_data, offset, offset + n);
+    for (var i = 0; i < n; i += 2) {
+      codes.add(view.getUint16(i, Endian.little));
+    }
+    return String.fromCharCodes(codes);
+  }
+}
+
+/// Windows FILETIME (100 ns aralıkları, 1601-01-01参照).
+int _filetime(DateTime dt) =>
+    (dt.microsecondsSinceEpoch + 11644473600000000) * 10;
+
+/// Bayt listesini küçük harfli onaltılı dizgeye çevirir.
+String _hex(List<int> bytes) =>
+    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+/// `_Buf` ile SMB2 gövdesi oluşturur.
 Uint8List _buf(void Function(_Buf) build) {
   final b = _Buf();
   build(b);
   return b.take();
+}
+
+/// Dizin listeleme girdisi.
+class _DirItem {
+  _DirItem(this.name, this.isDir, this.entity, this.stat);
+
+  final String name;
+  final bool isDir;
+  final FileSystemEntity entity;
+  final FileStat stat;
+}
+
+/// Açık dosya / dizin tutamaçı.
+class _SmbHandle {
+  _SmbHandle(this.entity, this.isDir);
+
+  FileSystemEntity entity;
+  final bool isDir;
+  bool deleteOnClose = false;
+
+  /// Dizin gezinme durumu (QUERY_DIRECTORY imleci).
+  List<_DirItem>? listing;
+  int cursor = 0;
 }
