@@ -15,52 +15,7 @@ import 'app_localizations_tr.dart';
 ///
 /// Applications need to include `AppLocalizations.delegate()` in their app's
 /// `localizationDelegates` list, and the locales they support in the app's
-/// `supportedLocales` list. For example:
-///
-/// ```dart
-/// import 'l10n/app_localizations.dart';
-///
-/// return MaterialApp(
-///   localizationsDelegates: AppLocalizations.localizationsDelegates,
-///   supportedLocales: AppLocalizations.supportedLocales,
-///   home: MyApplicationHome(),
-/// );
-/// ```
-///
-/// ## Update pubspec.yaml
-///
-/// Please make sure to update your pubspec.yaml to include the following
-/// packages:
-///
-/// ```yaml
-/// dependencies:
-///   # Internationalization support.
-///   flutter_localizations:
-///     sdk: flutter
-///   intl: any # Use the pinned version from flutter_localizations
-///
-///   # Rest of dependencies
-/// ```
-///
-/// ## iOS Applications
-///
-/// iOS applications define key application metadata, including supported
-/// locales, in an Info.plist file that is built into the application bundle.
-/// To configure the locales supported by your app, you’ll need to edit this
-/// file.
-///
-/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
-/// Then, in the Project Navigator, open the Info.plist file under the Runner
-/// project’s Runner folder.
-///
-/// Next, select the Information Property List item, select Add Item from the
-/// Editor menu, then select Localizations from the pop-up menu.
-///
-/// Select and expand the newly-created Localizations item then, for each
-/// locale your application supports, add a new item and select the locale
-/// you wish to add from the pop-up menu in the Value field. This list should
-/// be consistent with the languages listed in the AppLocalizations.supportedLocales
-/// property.
+/// `supportedLocales` list.
 abstract class AppLocalizations {
   AppLocalizations(String locale)
     : localeName = intl.Intl.canonicalizedLocale(locale.toString());
@@ -74,16 +29,6 @@ abstract class AppLocalizations {
   static const LocalizationsDelegate<AppLocalizations> delegate =
       _AppLocalizationsDelegate();
 
-  /// A list of this localizations delegate along with the default localizations
-  /// delegates.
-  ///
-  /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
-  ///
-  /// Additional delegates can be added by appending to this list in
-  /// MaterialApp. This list does not have to be used at all if a custom list
-  /// of delegates is preferred or required.
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
@@ -92,95 +37,171 @@ abstract class AppLocalizations {
         GlobalWidgetsLocalizations.delegate,
       ];
 
-  /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[
     Locale('en'),
     Locale('tr'),
   ];
 
-  /// Uygulama adı / MaterialApp title
-  ///
-  /// In tr, this message translates to:
-  /// **'Makay Dosya Yöneticisi'**
+  // ── Uygulama başlığı ──
   String get appTitle;
 
-  /// Ayarlar ekranı başlığı
-  ///
-  /// In tr, this message translates to:
-  /// **'Ayarlar'**
+  // ── Ayarlar ──
   String get settingsTitle;
-
-  /// Gizli klasör ekranı başlığı
-  ///
-  /// In tr, this message translates to:
-  /// **'Kasa'**
-  String get vaultTitle;
-
-  /// FTP/SMB sunucu ekranı başlığı
-  ///
-  /// In tr, this message translates to:
-  /// **'Ağdan erişim'**
-  String get networkAccessTitle;
-
-  /// Gelişmiş bulut ekranı / diyalog başlığı
-  ///
-  /// In tr, this message translates to:
-  /// **'Bulut bağlantıları'**
-  String get cloudAdvancedTitle;
-
-  /// No description provided for @continueAction.
-  ///
-  /// In tr, this message translates to:
-  /// **'Devam'**
-  String get continueAction;
-
-  /// No description provided for @cancelAction.
-  ///
-  /// In tr, this message translates to:
-  /// **'Vazgeç'**
-  String get cancelAction;
-
-  /// No description provided for @aboutHeading.
-  ///
-  /// In tr, this message translates to:
-  /// **'ℹ️ Hakkında'**
-  String get aboutHeading;
-
-  /// No description provided for @aboutVersion.
-  ///
-  /// In tr, this message translates to:
-  /// **'Sürüm: {version}'**
+  String get settingsSubtitle;
+  String get themeTitle;
+  String get themeLight;
+  String get themeDark;
+  String get themeSystem;
+  String get languageTitle;
+  String get languageSystem;
+  String get languageTurkish;
+  String get languageEnglish;
+  String get appearanceTitle;
+  String get appearanceClassic;
+  String get appearanceSimple;
+  String get appearanceVivid;
+  String get appearanceTech;
+  String get appearanceLarge;
+  String get dynamicColorTitle;
+  String get viewStyleTitle;
+  String get viewStyleAuto;
+  String get viewStyleBalanced;
+  String get viewStyleWide;
+  String get viewStyleCompact;
+  String get browserViewModeTitle;
+  String get browserViewModeList;
+  String get browserViewModeGrid;
+  String get recycleBinTitle;
+  String get recycleBinDefault;
+  String get recycleBinConfirm;
+  String get sizeUnitTitle;
+  String get sizeUnitAuto;
+  String get sizeUnitBytes;
+  String get sizeUnitKb;
+  String get sizeUnitMb;
+  String get sizeUnitGb;
+  String get dateFormatTitle;
+  String get fontSizeFactorTitle;
+  String get hiddenCategoriesTitle;
+  String get showAllCategories;
+  String get deviceModeTitle;
+  String get deviceModePhone;
+  String get deviceModeTv;
+  String get deviceModeAuto;
+  String get permissionsTitle;
+  String get permissionsGrant;
+  String get permissionsAllFiles;
+  String get permissionsMedia;
+  String get permissionsContinue;
+  String get updateTitle;
+  String get updateChecking;
+  String get updateAvailable;
+  String get updateNoUpdate;
+  String get updateDownload;
+  String get updateInstall;
+  String get updateSkip;
+  String get aboutTitle;
   String aboutVersion(String version);
-
-  /// No description provided for @aboutDeveloper.
-  ///
-  /// In tr, this message translates to:
-  /// **'Geliştirici'**
   String get aboutDeveloper;
-
-  /// No description provided for @aboutDescription.
-  ///
-  /// In tr, this message translates to:
-  /// **'Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY tarafından yapılmıştır.'**
   String get aboutDescription;
-
-  /// No description provided for @aboutCopyright.
-  ///
-  /// In tr, this message translates to:
-  /// **'© 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için hazırlanmıştır.'**
   String get aboutCopyright;
 
-  /// No description provided for @updateCheckAction.
-  ///
-  /// In tr, this message translates to:
-  /// **'🔄 Güncelleme kontrol et'**
-  String get updateCheckAction;
+  // ── Ortak eylemler ──
+  String get continueAction;
+  String get cancelAction;
+  String get okAction;
+  String get deleteAction;
+  String get editAction;
+  String get renameAction;
+  String get copyAction;
+  String get moveAction;
+  String get shareAction;
+  String get uploadAction;
+  String get downloadAction;
+  String get saveAction;
+  String get selectAllAction;
+  String get refreshAction;
+  String get backAction;
+  String get closeAction;
+  String get confirmAction;
 
-  /// No description provided for @updateChecking.
-  ///
-  /// In tr, this message translates to:
-  /// **'Kontrol ediliyor…'**
-  String get updateChecking;
+  // ── Dosya tarayıcı ──
+  String get browserTitle;
+  String get emptyFolder;
+  String get noResults;
+  String get folderSuffix;
+  String get sortTitle;
+  String get sortName;
+  String get sortDate;
+  String get sortAscending;
+  String get sortDescending;
+  String get searchHint;
+  String get selectAction;
+  String get deselectAction;
+
+  // ── Dosya işlemleri ──
+  String get fileCopy;
+  String get fileMove;
+  String get fileDelete;
+  String get fileRename;
+  String get fileNewFolder;
+  String get fileOpenWith;
+  String get fileProperties;
+  String get fileCompress;
+  String get fileExtract;
+  String get fileVault;
+  String get fileChmod;
+
+  // ── Uyarılar ve onaylar ──
+  String get confirmDeleteTitle;
+  String get confirmDeleteMessage;
+  String get deletedSuccessfully;
+  String get errorOccurred;
+  String get connectionFailed;
+  String get connectionSuccessful;
+  String get operationCancelled;
+  String get accessDenied;
+
+  // ── Medya ──
+  String get imagesTitle;
+  String get videosTitle;
+  String get audioTitle;
+  String get documentsTitle;
+  String get downloadsTitle;
+  String get recentFilesTitle;
+  String get appsTitle;
+  String get storageAnalysisTitle;
+  String get vaultTitle;
+  String get networkAccessTitle;
+  String get cloudAdvancedTitle;
+
+  // ── Kasa ──
+  String get vaultCreatePin;
+  String get vaultEnterPin;
+  String get vaultConfirmPin;
+  String get vaultUnlock;
+  String get vaultLocked;
+  String get vaultLockout;
+  String get vaultExport;
+  String get vaultImport;
+
+  // ── Ağ ──
+  String get ftpTitle;
+  String get sftpTitle;
+  String get smbTitle;
+  String get webdavTitle;
+  String get addConnection;
+  String get editConnection;
+  String get testConnection;
+  String get connectionName;
+  String get connectionHost;
+  String get connectionPort;
+  String get connectionUsername;
+  String get connectionPassword;
+  String get connectionStartPath;
+  String get connectionShare;
+  String get connectionUseTls;
+  String get connectionTlsSubtitle;
 }
 
 class _AppLocalizationsDelegate
@@ -201,14 +222,12 @@ class _AppLocalizationsDelegate
 }
 
 AppLocalizations lookupAppLocalizations(Locale locale) {
-  // Lookup logic when only language code is specified.
   switch (locale.languageCode) {
     case 'en':
       return AppLocalizationsEn();
     case 'tr':
       return AppLocalizationsTr();
   }
-
   throw FlutterError(
     'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
     'an issue with the localizations generation tool. Please file an issue '
