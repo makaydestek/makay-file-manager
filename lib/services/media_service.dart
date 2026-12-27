@@ -69,6 +69,27 @@ class MediaService {
   /// Desteklenen platform (Android/iOS); diğerlerinde false.
   static bool get supported => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
+  /// Android birincil depolama kökü (albüm yolları buraya göre kurulur).
+  static const String storageRoot = '/storage/emulated/0';
+
+  /// Albümün (klasörün) `/storage/emulated/0` altındaki göreli yolu.
+  ///
+  /// Klasör işlem menüsündeki dosya işlemleri ("Klasörde aç", taşı, yeniden
+  /// adlandır, sil…) ve özellikler için gerçek yol gerekir. photo_manager
+  /// albüm kimliğinden [AssetPathEntity] çözer; yol bilinmiyorsa (yalnız
+  /// medya kütüphanesinde duran albüm) null döner.
+  static Future<String?> albumRelativePath(String albumId) async {
+    try {
+      final path = await AssetPathEntity.fromId(albumId);
+      final relative = await path.relativePathAsync;
+      if (relative == null) return null;
+      return relative.replaceAll(RegExp(r'^/+|/+$'), '');
+    } catch (e) {
+      logSwallowed('medya: albüm yolu', e);
+      return null;
+    }
+  }
+
   /// İzin durumunu kontrol eder; gerekirse izin ister.
   Future<bool> ensurePermission({bool request = true}) async {
     final state = await PhotoManager.requestPermissionExtend();

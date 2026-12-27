@@ -29,4 +29,29 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get cancelAction => 'Vazgeç';
+
+  @override
+  String get aboutHeading => 'ℹ️ Hakkında';
+
+  @override
+  String aboutVersion(String version) {
+    return 'Sürüm: $version';
+  }
+
+  @override
+  String get aboutDeveloper => 'Geliştirici';
+
+  @override
+  String get aboutDescription =>
+      'Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY tarafından yapılmıştır.';
+
+  @override
+  String get aboutCopyright =>
+      '© 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için hazırlanmıştır.';
+
+  @override
+  String get updateCheckAction => '🔄 Güncelleme kontrol et';
+
+  @override
+  String get updateChecking => 'Kontrol ediliyor…';
 }

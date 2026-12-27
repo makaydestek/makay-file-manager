@@ -59,7 +59,7 @@ class SmbException implements Exception {
 /// oluşturma, silme ve yeniden adlandırma desteklenir.
 class SmbClient {
   SmbClient._(this._socket, this._loc, this._share)
-      : _iterator = StreamIterator<List<int>>(_socket);
+    : _iterator = StreamIterator<List<int>>(_socket);
 
   final Socket _socket;
   final RemoteLocation _loc;
@@ -72,6 +72,7 @@ class SmbClient {
   int _sessionId = 0;
   int _maxRead = 65536;
   int _maxWrite = 65536;
+  Future<void> _rangeChain = Future.value();
   bool _closed = false;
 
   static const _accessRead = 0x00120089; // FILE_GENERIC_READ
@@ -210,13 +211,13 @@ class SmbClient {
     final securityMode = bd.getUint16(2, Endian.little);
     final dialect = bd.getUint16(4, Endian.little);
     if (dialect < 0x0202) {
-      throw SmbException(
-          'Sunucu yalnızca eski SMB1 destekliyor', dialect);
+      throw SmbException('Sunucu yalnızca eski SMB1 destekliyor', dialect);
     }
     if ((securityMode & 0x02) != 0) {
       throw SmbException(
-          'Sunucu oturum imzalamayı zorunlu kılıyor. Paylaşım '
-          'politikanızda imzalamayı "etkin ama zorunlu değil" yapın');
+        'Sunucu oturum imzalamayı zorunlu kılıyor. Paylaşım '
+        'politikanızda imzalamayı "etkin ama zorunlu değil" yapın',
+      );
     }
     final maxRead = bd.getUint32(32, Endian.little);
     _maxRead = (maxRead <= 0 || maxRead > 1 << 20) ? 65536 : maxRead;
@@ -257,8 +258,7 @@ class SmbClient {
     if (secLen == 0 || secOffset + secLen > resp.length) {
       throw SmbException('Sunucu NTLM meydan okuması vermedi');
     }
-    final secBuf =
-        Uint8List.sublistView(resp, secOffset, secOffset + secLen);
+    final secBuf = Uint8List.sublistView(resp, secOffset, secOffset + secLen);
     final challenge = NtlmChallenge.parse(secBuf);
 
     // Faz 2: NTLM tip-3 (SPNEGO NegTokenResp içinde).
@@ -328,8 +328,11 @@ class SmbClient {
           if (st == _statusBufferOverflow) continue;
           break;
         }
-        final data =
-            Uint8List.sublistView(resp, dataOffset, dataOffset + dataLen);
+        final data = Uint8List.sublistView(
+          resp,
+          dataOffset,
+          dataOffset + dataLen,
+        );
         entries.addAll(_parseDirEntries(data));
       }
       return entries;
@@ -359,8 +362,10 @@ class SmbClient {
 
   Future<void> _readPath(
     String path,
-    Future<void> Function(Uint8List chunk) onChunk,
-  ) async {
+    Future<void> Function(Uint8List chunk) onChunk, {
+    int startOffset = 0,
+    int? maxBytes,
+  }) async {
     final name = _normalize(path);
     final id = await _open(
       name,
@@ -369,13 +374,17 @@ class SmbClient {
       disposition: _dispOpen,
     );
     try {
-      var offset = 0;
-      while (true) {
+      var offset = startOffset;
+      var transferred = 0;
+      while (maxBytes == null || transferred < maxBytes) {
         final body = BytesBuilder();
         _w16(body, 49); // structure size
         body.addByte(0); // padding
         body.addByte(0); // flags
-        _w32(body, _maxRead);
+        final requested = maxBytes == null
+            ? _maxRead
+            : min(_maxRead, maxBytes - transferred);
+        _w32(body, requested);
         _w64(body, offset);
         body.add(id);
         _w32(body, 0); // minimum count
@@ -391,15 +400,40 @@ class SmbClient {
         final dataOffset = bd.getUint8(64 + 2);
         final dataLen = bd.getUint32(64 + 4, Endian.little);
         if (dataLen == 0) break;
-        final data =
-            Uint8List.sublistView(resp, dataOffset, dataOffset + dataLen);
+        final data = Uint8List.sublistView(
+          resp,
+          dataOffset,
+          dataOffset + dataLen,
+        );
         await onChunk(data);
         offset += dataLen;
-        if (dataLen < _maxRead) break;
+        transferred += dataLen;
+        if (dataLen < requested) break;
       }
     } finally {
       await _closeHandle(id);
     }
+  }
+
+  /// Reads a byte range directly from a remote file, without downloading the
+  /// preceding bytes. Each SMB2 READ carries its explicit file offset.
+  Future<void> readRange(
+    String path, {
+    required int offset,
+    required int length,
+    required Future<void> Function(Uint8List chunk) onChunk,
+  }) {
+    final previous = _rangeChain;
+    final operation = previous.catchError((_) {}).then(
+      (_) => _readPath(
+        path,
+        onChunk,
+        startOffset: offset,
+        maxBytes: length,
+      ),
+    );
+    _rangeChain = operation;
+    return operation;
   }
 
   /// Yerel [source] dosyasını uzak [path] konumuna yükler (üzerine yazar).
@@ -428,6 +462,132 @@ class SmbClient {
       }
     } finally {
       await _closeHandle(id);
+    }
+  }
+
+  Future<void> uploadStream(String path, Stream<List<int>> source) async {
+    final id = await _open(
+      _normalize(path),
+      isDir: false,
+      desiredAccess: _accessWrite,
+      disposition: _dispOverwriteIf,
+      createOptions: 0x00000040,
+    );
+    var offset = 0;
+    try {
+      await for (final chunk in source) {
+        var start = 0;
+        while (start < chunk.length) {
+          final end = min(start + _maxWrite, chunk.length);
+          final part = Uint8List.fromList(chunk.sublist(start, end));
+          await _write(id, offset, part);
+          start = end;
+          offset += part.length;
+        }
+      }
+    } catch (_) {
+      await _closeHandle(id);
+      try {
+        await delete(path, isDir: false);
+      } catch (_) {}
+      rethrow;
+    } finally {
+      await _closeHandle(id);
+    }
+  }
+
+  Future<void> withReadStream(
+    String path,
+    Future<void> Function(Stream<List<int>> stream) consume,
+  ) async {
+    final cancelled = Completer<void>();
+    final pipe = StreamController<_SmbPipeChunk>(sync: true);
+    pipe.onCancel = () {
+      if (!cancelled.isCompleted) cancelled.complete();
+    };
+    final reader =
+        _readPath(path, (bytes) async {
+          final chunk = _SmbPipeChunk(bytes);
+          pipe.add(chunk);
+          await Future.any([
+            chunk.consumed.future,
+            cancelled.future.then<void>((_) {
+              throw StateError('SMB aktarım hedefi akışı durdurdu.');
+            }),
+          ]);
+        }).then(
+          (_) async {
+            if (!pipe.isClosed) await pipe.close();
+          },
+          onError: (Object error, StackTrace stack) async {
+            if (!pipe.isClosed && !cancelled.isCompleted) {
+              pipe.addError(error, stack);
+            }
+            if (!pipe.isClosed) await pipe.close();
+            Error.throwWithStackTrace(error, stack);
+          },
+        );
+    Stream<List<int>> stream() async* {
+      try {
+        await for (final chunk in pipe.stream) {
+          try {
+            yield chunk.bytes;
+          } finally {
+            if (!chunk.consumed.isCompleted) chunk.consumed.complete();
+          }
+        }
+      } finally {
+        if (!cancelled.isCompleted) cancelled.complete();
+      }
+    }
+
+    try {
+      await consume(stream());
+      await reader;
+    } catch (_) {
+      if (!cancelled.isCompleted) cancelled.complete();
+      try {
+        await reader;
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// Copies a remote file in bounded SMB read/write chunks without staging it
+  /// in device storage.
+  Future<void> copyRemote(
+    String sourcePath,
+    String destinationPath, {
+    SmbClient? destinationClient,
+  }) async {
+    final targetClient = destinationClient ?? this;
+    final target = await targetClient._open(
+      _normalize(destinationPath),
+      isDir: false,
+      desiredAccess: _accessWrite,
+      disposition: _dispOverwriteIf,
+      createOptions: 0x00000040,
+    );
+    var offset = 0;
+    try {
+      await _readPath(sourcePath, (chunk) async {
+        var start = 0;
+        while (start < chunk.length) {
+          final end = min(start + targetClient._maxWrite, chunk.length);
+          final part = Uint8List.sublistView(chunk, start, end);
+          await targetClient._write(target, offset, part);
+          start = end;
+          offset += part.length;
+        }
+      });
+    } catch (_) {
+      await targetClient._closeHandle(target);
+      try {
+        await targetClient.delete(destinationPath, isDir: false);
+      } catch (_) {}
+      rethrow;
+    } finally {
+      await targetClient._closeHandle(target);
     }
   }
 
@@ -488,8 +648,11 @@ class SmbClient {
           _w64(info, 0); // root directory
           _w32(info, encoded.length);
           info.add(encoded);
-          final (status, _) =
-              await _setInfo(id, infoClass: 10, buffer: info.takeBytes());
+          final (status, _) = await _setInfo(
+            id,
+            infoClass: 10,
+            buffer: info.takeBytes(),
+          );
           _check(status);
           return;
         } finally {
@@ -586,10 +749,7 @@ class SmbClient {
     _w32(body, isDir ? 0x10 : 0); // file attributes
     _w32(body, 7); // share access: read|write|delete
     _w32(body, disposition);
-    _w32(
-      body,
-      createOptions ?? (isDir ? 0x00000001 : 0x00000040),
-    );
+    _w32(body, createOptions ?? (isDir ? 0x00000001 : 0x00000040));
     _w16(body, 120); // name offset (64 + 56)
     _w16(body, encoded.length);
     _w32(body, 0); // contexts offset
@@ -628,12 +788,14 @@ class SmbClient {
       if (nameLen > 0 && pos + 104 + nameLen <= data.length) {
         final name = _decodeUtf16(data, pos + 104, nameLen);
         if (name != '.' && name != '..') {
-          entries.add(SmbEntry(
-            name: name,
-            isDir: (attrs & 0x10) != 0,
-            size: eof,
-            modified: _filetimeToDateTime(changeTime),
-          ));
+          entries.add(
+            SmbEntry(
+              name: name,
+              isDir: (attrs & 0x10) != 0,
+              size: eof,
+              modified: _filetimeToDateTime(changeTime),
+            ),
+          );
         }
       }
       if (next == 0) break;
@@ -667,4 +829,11 @@ class SmbClient {
     }
     return String.fromCharCodes(codes);
   }
+}
+
+class _SmbPipeChunk {
+  _SmbPipeChunk(this.bytes);
+
+  final Uint8List bytes;
+  final Completer<void> consumed = Completer<void>();
 }

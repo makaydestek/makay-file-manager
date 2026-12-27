@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../services/permission_service.dart';
 import '../services/platform_service.dart';
 import '../services/update_service.dart';
 import '../utils/formats.dart';
@@ -34,6 +35,8 @@ class _ApkInstallDialogState extends State<ApkInstallDialog> {
   ApkInfo? _info;
   bool _loading = true;
   bool _installing = false;
+  /// "Bilinmeyen kaynaklar" izni kapalıysa kurulum yerine izin çağrısı gösterilir.
+  bool _needsInstallPermission = false;
 
   @override
   void initState() {
@@ -55,28 +58,52 @@ class _ApkInstallDialogState extends State<ApkInstallDialog> {
     return p.split('/').last;
   }
 
-  /// Kurulum düğmesinin metni: kurulu değilse "Kur", eski sürümsa
-  /// "Güncelle", aynı sürüm kuruluysa yine de "Güncelle" (Android
-  /// kurucusu bunu zaten "Bu uygulama zaten kurulu" olarak çözer).
+  /// Düğme metni: kurulu değilse "Yükle", eski sürüm kuruluysa "Güncelle",
+  /// aynı sürüm zaten kuruluysa "Zaten güncel" (düğme pasif).
   String get _actionLabel {
     final info = _info;
-    if (info == null || !info.installed) return 'Kur';
+    if (info == null || !info.installed) return 'Yükle';
+    if (info.sameVersion) return 'Zaten güncel';
     return 'Güncelle';
   }
 
+  bool get _canInstall => !(_info?.sameVersion ?? false);
+
   Future<void> _install() async {
-    if (_installing) return;
+    if (_installing || !_canInstall) return;
+    if (!widget.file.existsSync()) {
+      _showError('APK dosyası bulunamadı.');
+      return;
+    }
     setState(() => _installing = true);
+    // Kurulum izni yoksa Android kurucusu hata verir; önce kontrol edilir.
+    final perm = await PermissionService.check();
+    if (!mounted) return;
+    if (!perm.install) {
+      setState(() {
+        _installing = false;
+        _needsInstallPermission = true;
+      });
+      return;
+    }
     try {
       await UpdateService.install(widget.file);
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
       setState(() => _installing = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Kurulum başlatılamadı: $e')),
-      );
+      _showError('Kurulum başlatılamadı. Dosyanın bozuk olmadığını kontrol edin.');
     }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _grantInstallPermission() async {
+    final perm = await PermissionService.openInstallUnknownSources();
+    if (!mounted) return;
+    setState(() => _needsInstallPermission = !perm.install);
   }
 
   @override
@@ -131,6 +158,18 @@ class _ApkInstallDialogState extends State<ApkInstallDialog> {
                     'Paket bilgisi okunamadı; yine de kurulum denenebilir.',
                     style: theme.textTheme.bodySmall,
                   ),
+                if (_needsInstallPermission) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Bu uygulamanın APK kurma izni kapalı. İzin verip tekrar deneyin.',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.error),
+                  ),
+                  TextButton(
+                    onPressed: _grantInstallPermission,
+                    child: const Text('İzin ver'),
+                  ),
+                ],
               ],
             ),
       actions: [
@@ -139,7 +178,7 @@ class _ApkInstallDialogState extends State<ApkInstallDialog> {
           child: const Text('İptal'),
         ),
         FilledButton(
-          onPressed: _loading || _installing ? null : _install,
+          onPressed: _loading || _installing || !_canInstall ? null : _install,
           child: _installing
               ? const SizedBox(
                   width: 18,

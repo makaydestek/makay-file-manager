@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/platform_service.dart';
@@ -54,8 +55,19 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
   String? _error;
   bool _controlsVisible = true;
   bool _looping = false;
+  double _playbackSpeed = 1;
   bool _openingExternal = false;
   Timer? _hideTimer;
+  Timer? _positionSaveTimer;
+
+  String get _resumeKey {
+    final source = widget.file?.path ?? widget.contentUri?.toString() ?? _name;
+    var hash = 0x811c9dc5;
+    for (final unit in source.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+    }
+    return 'media_resume_${hash.toRadixString(16)}';
+  }
 
   String get _name {
     if (widget.title != null && widget.title!.trim().isNotEmpty) {
@@ -92,6 +104,10 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
     if (widget.isVideo) {
       SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
     }
+    _positionSaveTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_savePosition()),
+    );
     unawaited(_initPlayer());
   }
 
@@ -134,6 +150,16 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
       try {
         c = await build();
         await c.initialize();
+        try {
+          final preferences = await SharedPreferences.getInstance();
+          final resumeMs = preferences.getInt(_resumeKey) ?? 0;
+          final durationMs = c.value.duration.inMilliseconds;
+          if (resumeMs > 3000 && resumeMs < durationMs - 5000) {
+            await c.seekTo(Duration(milliseconds: resumeMs));
+          }
+        } catch (e) {
+          logSwallowed('medya oynatıcı: konumu sürdürme', e);
+        }
         if (!mounted) {
           await c.dispose();
           return;
@@ -142,6 +168,7 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
         _controller = c
           ..setLooping(_looping)
           ..addListener(_onTick);
+        await c.setPlaybackSpeed(_playbackSpeed);
         setState(() {
           _initialized = true;
           _error = null;
@@ -254,9 +281,31 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
     await _controller?.setLooping(next);
   }
 
+  Future<void> _setPlaybackSpeed(double speed) async {
+    setState(() => _playbackSpeed = speed);
+    await _controller?.setPlaybackSpeed(speed);
+  }
+
+  Future<void> _savePosition() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    final positionMs = controller.value.position.inMilliseconds;
+    final durationMs = controller.value.duration.inMilliseconds;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (durationMs > 0 && positionMs >= durationMs - 5000) {
+        await preferences.remove(_resumeKey);
+      } else if (positionMs > 3000) {
+        await preferences.setInt(_resumeKey, positionMs);
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _positionSaveTimer?.cancel();
+    unawaited(_savePosition());
     _controller?.removeListener(_onTick);
     _controller?.dispose();
     _progress.dispose();
@@ -281,6 +330,20 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
               foregroundColor: Colors.white,
               title: Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis),
               actions: [
+                PopupMenuButton<double>(
+                  tooltip: 'Oynatma hızı',
+                  initialValue: _playbackSpeed,
+                  onSelected: _setPlaybackSpeed,
+                  icon: const Icon(Icons.speed_rounded),
+                  itemBuilder: (context) => [
+                    for (final speed in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+                      CheckedPopupMenuItem<double>(
+                        value: speed,
+                        checked: _playbackSpeed == speed,
+                        child: Text('${speed}x'),
+                      ),
+                  ],
+                ),
                 IconButton(
                   tooltip: _looping ? 'Döngü açık' : 'Döngü',
                   onPressed: _initialized ? _toggleLoop : null,

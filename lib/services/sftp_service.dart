@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -51,7 +51,11 @@ class SftpHostKeyStore {
   /// El sıkışmadaki parmak izini denetler. İlk görüşte kaydeder ve kabul
   /// eder; bilinen bir anahtar değiştiyse **false** döner (bağlantı düşer).
   static Future<bool> verify(
-      String host, int port, String type, Uint8List fingerprintBytes) async {
+    String host,
+    int port,
+    String type,
+    Uint8List fingerprintBytes,
+  ) async {
     final presented = utf8.decode(fingerprintBytes, allowMalformed: true);
     final map = await _load();
     final k = _key(host, port);
@@ -107,7 +111,11 @@ class SftpSession {
       // Anahtar imzası doğrulanır + TOFU parmak izi pinlemesi uygulanır.
       onVerifyHostKey: (type, fingerprint) async {
         final ok = await SftpHostKeyStore.verify(
-            loc.cleanHost, loc.effectivePort, type, fingerprint);
+          loc.cleanHost,
+          loc.effectivePort,
+          type,
+          fingerprint,
+        );
         hostKeyRejected = !ok;
         return ok;
       },
@@ -131,14 +139,16 @@ class SftpSession {
     final names = await _sftp.listdir(path);
     final entries = names
         .where((n) => n.filename != '.' && n.filename != '..')
-        .map((n) => SftpEntry(
-              name: n.filename,
-              isDir: n.attr.isDirectory,
-              size: n.attr.size ?? 0,
-              modified: n.attr.modifyTime != null
-                  ? DateTime.fromMillisecondsSinceEpoch(n.attr.modifyTime! * 1000)
-                  : null,
-            ))
+        .map(
+          (n) => SftpEntry(
+            name: n.filename,
+            isDir: n.attr.isDirectory,
+            size: n.attr.size ?? 0,
+            modified: n.attr.modifyTime != null
+                ? DateTime.fromMillisecondsSinceEpoch(n.attr.modifyTime! * 1000)
+                : null,
+          ),
+        )
         .toList();
     entries.sort((a, b) {
       if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
@@ -148,12 +158,11 @@ class SftpSession {
   }
 
   Future<void> download(String remotePath, File target) async {
-    final file = await _sftp.open(
-      remotePath,
-      mode: SftpFileOpenMode.read,
-    );
+    final file = await _sftp.open(remotePath, mode: SftpFileOpenMode.read);
     try {
-      await file.downloadToRandomAccess(await target.open(mode: FileMode.write));
+      await file.downloadToRandomAccess(
+        await target.open(mode: FileMode.write),
+      );
     } finally {
       await file.close();
     }
@@ -161,16 +170,85 @@ class SftpSession {
 
   /// Dosyayı belleğe indirir (küçük resim önizlemesi için).
   Future<Uint8List> downloadBytes(String remotePath) async {
-    final file = await _sftp.open(
-      remotePath,
-      mode: SftpFileOpenMode.read,
-    );
+    final file = await _sftp.open(remotePath, mode: SftpFileOpenMode.read);
     try {
       return await file.readBytes();
     } finally {
       await file.close();
     }
   }
+
+  Future<void> upload(String remotePath, File source) async {
+    final target = await _sftp.open(remotePath, mode: SftpFileOpenMode.write);
+    try {
+      var offset = 0;
+      await for (final chunk in source.openRead()) {
+        await target.write(
+          Stream<Uint8List>.value(Uint8List.fromList(chunk)),
+          offset: offset,
+        );
+        offset += chunk.length;
+      }
+    } finally {
+      await target.close();
+    }
+  }
+
+  Future<void> uploadStream(String remotePath, Stream<List<int>> source) async {
+    final target = await _sftp.open(remotePath, mode: SftpFileOpenMode.write);
+    try {
+      await target.write(source.map((chunk) => Uint8List.fromList(chunk))).done;
+    } finally {
+      await target.close();
+    }
+  }
+
+  Future<void> withReadStream(
+    String remotePath,
+    Future<void> Function(Stream<Uint8List> stream) consume,
+  ) async {
+    final source = await _sftp.open(remotePath, mode: SftpFileOpenMode.read);
+    try {
+      await consume(source.read());
+    } finally {
+      await source.close();
+    }
+  }
+
+  /// Copies a remote file through a bounded SFTP stream without local staging.
+  Future<void> copyRemote(
+    String sourcePath,
+    String destinationPath, {
+    SftpSession? destinationSession,
+  }) async {
+    final targetSession = destinationSession ?? this;
+    final source = await _sftp.open(sourcePath, mode: SftpFileOpenMode.read);
+    final destination = await targetSession._sftp.open(
+      destinationPath,
+      mode: SftpFileOpenMode.write,
+    );
+    try {
+      await destination.write(source.read()).done;
+    } catch (_) {
+      await destination.close();
+      await source.close();
+      try {
+        await targetSession._sftp.remove(destinationPath);
+      } catch (_) {}
+      rethrow;
+    } finally {
+      await source.close();
+      await destination.close();
+    }
+  }
+
+  Future<void> mkdir(String path) => _sftp.mkdir(path);
+  Future<void> delete(String path, {required bool isDir}) =>
+      isDir ? _sftp.rmdir(path) : _sftp.remove(path);
+  Future<void> rename(String from, String to) => _sftp.rename(from, to);
+
+  Future<String> execute(String command) async =>
+      utf8.decode(await _client.run(command), allowMalformed: true);
 
   Future<void> close() async {
     _client.close();

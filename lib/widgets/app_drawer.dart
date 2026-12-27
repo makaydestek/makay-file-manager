@@ -1,11 +1,17 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../models/file_entry.dart';
 import '../screens/browser_screen.dart';
 import '../services/bookmark_service.dart';
 import '../services/category_size_service.dart';
+import '../services/platform_service.dart';
+import '../services/recent_activity_store.dart';
 import '../services/recycle_bin_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/debug_log.dart';
+import '../utils/file_opener.dart';
 import '../utils/formats.dart';
 
 /// Referans uygulamadaki yan çekmece (drawer) menüsü.
@@ -18,12 +24,14 @@ class AppDrawer extends StatefulWidget {
 
 class _AppDrawerState extends State<AppDrawer> {
   int _recycleSize = 0;
+  int _section = 0;
 
   @override
   void initState() {
     super.initState();
     _loadRecycle();
     BookmarkStore.load();
+    RecentActivityStore.load();
   }
 
   Future<void> _loadRecycle() async {
@@ -47,6 +55,18 @@ class _AppDrawerState extends State<AppDrawer> {
               child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                    child: Row(
+                      children: [
+                        _sectionButton(Icons.folder_rounded, 'Klasörler', 0),
+                        _sectionButton(Icons.star_rounded, 'Favoriler', 1),
+                        _sectionButton(Icons.history_rounded, 'Geçmiş', 2),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  if (_section == 0) ...[
                   _DrawerItem(
                     icon: Icons.home_rounded,
                     title: 'Ana Ekran',
@@ -235,6 +255,101 @@ class _AppDrawerState extends State<AppDrawer> {
                     title: 'Ayarlar',
                     onTap: () => Navigator.of(context).pushNamed('/settings'),
                   ),
+                  ],
+                  if (_section == 1)
+                    ValueListenableBuilder<List<Bookmark>>(
+                      valueListenable: BookmarkStore.list,
+                      builder: (context, bookmarks, _) {
+                        if (bookmarks.isEmpty) {
+                          return const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text('Henüz favori klasör yok.'),
+                          );
+                        }
+                        return Column(
+                          children: [
+                            for (final bookmark in bookmarks)
+                              ListTile(
+                                leading: const Icon(Icons.folder_rounded),
+                                title: Text(
+                                  bookmark.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  bookmark.path,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Favorilerden kaldır',
+                                  icon: const Icon(Icons.star_rounded),
+                                  onPressed: () =>
+                                      BookmarkStore.remove(bookmark.path),
+                                ),
+                                onTap: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => BrowserScreen(
+                                        title: bookmark.name,
+                                        rootPath: bookmark.path,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  if (_section == 2)
+                    ValueListenableBuilder<List<RecentActivity>>(
+                      valueListenable: RecentActivityStore.list,
+                      builder: (context, activities, _) {
+                        if (activities.isEmpty) {
+                          return const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text('Henüz açılan dosya veya klasör yok.'),
+                          );
+                        }
+                        return Column(
+                          children: [
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                onPressed: RecentActivityStore.clear,
+                                icon: const Icon(Icons.delete_sweep_rounded),
+                                label: const Text('Geçmişi temizle'),
+                              ),
+                            ),
+                            for (final activity in activities)
+                              ListTile(
+                                leading: Icon(switch (activity.kind) {
+                                  RecentActivityKind.folder =>
+                                    Icons.folder_rounded,
+                                  RecentActivityKind.app => Icons.apps_rounded,
+                                  RecentActivityKind.file =>
+                                    Icons.insert_drive_file_rounded,
+                                }),
+                                title: Text(
+                                  activity.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  activity.kind == RecentActivityKind.app
+                                      ? 'Uygulama'
+                                      : activity.path,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onTap: () => _openActivity(activity),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
                 ],
               ),
             ),
@@ -255,6 +370,70 @@ class _AppDrawerState extends State<AppDrawer> {
         ),
       ),
     );
+  }
+
+  Widget _sectionButton(IconData icon, String tooltip, int section) =>
+      Expanded(
+        child: IconButton(
+          tooltip: tooltip,
+          style: section == _section
+              ? IconButton.styleFrom(
+                  backgroundColor:
+                      Theme.of(context).colorScheme.secondaryContainer,
+                )
+              : null,
+          onPressed: () => setState(() => _section = section),
+          icon: Icon(icon),
+        ),
+      );
+
+  Future<void> _openActivity(RecentActivity activity) async {
+    final navigator = Navigator.of(context);
+    final routeContext = navigator.context;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    navigator.pop();
+    switch (activity.kind) {
+      case RecentActivityKind.folder:
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => BrowserScreen(
+              title: activity.name,
+              rootPath: activity.path,
+            ),
+          ),
+        );
+        return;
+      case RecentActivityKind.file:
+        final file = File(activity.path);
+        try {
+          final stat = await file.stat();
+          await FileOpener.openFile(
+            routeContext,
+            FileEntry(
+              name: activity.name,
+              path: activity.path,
+              isDirectory: false,
+              size: stat.size,
+              modified: stat.modified,
+            ),
+          );
+        } catch (_) {
+          if (messenger != null) {
+            messenger.showSnackBar(
+              const SnackBar(content: Text('Bu dosya artık kullanılamıyor.')),
+            );
+          }
+        }
+        return;
+      case RecentActivityKind.app:
+        final opened = await PlatformService.launchApp(activity.packageName);
+        if (!opened && messenger != null) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('Uygulama açılamadı.')),
+          );
+        }
+        return;
+    }
   }
 }
 

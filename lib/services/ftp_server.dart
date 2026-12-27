@@ -324,6 +324,7 @@ class _FtpSession {
             ' PASV\r\n'
             ' EPSV\r\n'
             ' PORT\r\n'
+            ' MLSD\r\n'
             ' UTF8\r\n'
             ' SIZE\r\n'
             ' MDTM\r\n'
@@ -334,7 +335,7 @@ class _FtpSession {
         await _reply(
             '214-Komutlar:\r\n'
             ' USER PASS PWD CWD CDUP TYPE MODE STRU\r\n'
-            ' PASV EPSV PORT LIST NLST RETR STOR APPE\r\n'
+            ' PASV EPSV PORT LIST NLST MLSD RETR STOR APPE\r\n'
             ' DELE MKD RMD SIZE MDTM ALLO REST NOOP QUIT\r\n'
             '214 Yardım sonu');
       case 'PWD':
@@ -394,6 +395,8 @@ class _FtpSession {
       case 'LIST':
       case 'NLST':
         await _doList(arg, nlst: cmd == 'NLST');
+      case 'MLSD':
+        await _doList(arg, machineReadable: true);
       case 'RETR':
         await _doRetrieve(arg);
       case 'STOR':
@@ -532,6 +535,7 @@ class _FtpSession {
     }
     final p1 = dataPort >> 8;
     final p2 = dataPort & 0xFF;
+    server._log.add('PASV duyuru: $host:$dataPort (istemci ${socket.remoteAddress.address})');
     await _reply(
         '227 Entering Passive Mode (${parts[0]},${parts[1]},${parts[2]},${parts[3]},$p1,$p2)');
   }
@@ -624,7 +628,11 @@ class _FtpSession {
     return '127.0.0.1';
   }
 
-  Future<void> _doList(String arg, {bool nlst = false}) async {
+  Future<void> _doList(
+    String arg, {
+    bool nlst = false,
+    bool machineReadable = false,
+  }) async {
     // IIS / F-FM / Windows: veri zaten açıksa 125, değilse 150.
     await _replyTransferReady(
       already: '125 Veri bağlantısı açık; liste gönderiliyor',
@@ -653,7 +661,21 @@ class _FtpSession {
               ? e.path.split(Platform.pathSeparator).last
               : segments.last;
           if (!server.showHidden && name.startsWith('.')) continue;
-          if (nlst) {
+          if (machineReadable) {
+            final stat = e.statSync();
+            final isDir = e is Directory;
+            final modified = stat.modified.toUtc();
+            final stamp = '${modified.year.toString().padLeft(4, '0')}'
+                '${modified.month.toString().padLeft(2, '0')}'
+                '${modified.day.toString().padLeft(2, '0')}'
+                '${modified.hour.toString().padLeft(2, '0')}'
+                '${modified.minute.toString().padLeft(2, '0')}'
+                '${modified.second.toString().padLeft(2, '0')}';
+            buffer.write(
+              'type=${isDir ? 'dir' : 'file'};size=${isDir ? 0 : stat.size};'
+              'modify=$stamp; $name\r\n',
+            );
+          } else if (nlst) {
             buffer.write('$name\r\n');
           } else {
             final stat = e.statSync();
@@ -853,14 +875,19 @@ class _FtpSession {
     }
 
     final ready = _dataReady;
-    if (ready == null || dataServer == null) return null;
+    if (ready == null || dataServer == null) {
+      server._log.add('Veri kanalı yok (PASV/EPSV yapılmadı)');
+      return null;
+    }
     Socket raw;
     try {
       // Windows Gezgini 150 sonrası bağlanır; 15 sn yetmeyebilir.
       raw = await ready.future.timeout(const Duration(seconds: 30));
-    } catch (_) {
+    } catch (e) {
+      server._log.add('Veri bağlantısı gelmedi: $e');
       return null;
     }
+    server._log.add('Veri bağlantısı kabul edildi: ${raw.remoteAddress.address}:${raw.remotePort}');
     return _maybeWrapTls(raw);
   }
 
@@ -868,7 +895,8 @@ class _FtpSession {
     if (!protPrivate) return raw;
     try {
       return await SecureSocket.secureServer(raw, MiniFtpServer._tlsContext);
-    } catch (_) {
+    } catch (e) {
+      server._log.add('Veri TLS hatası: $e');
       raw.destroy();
       return null;
     }

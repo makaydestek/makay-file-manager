@@ -397,6 +397,50 @@ class MainActivity : FlutterFragmentActivity() {
                         runBackground(result) { installedApps() }
                     }
 
+                    "getAppCacheUsage" -> {
+                        // Uygulama başına önbellek + son kullanım (Kullanım erişimi gerekir).
+                        runBackground(result) { appCacheUsage() }
+                    }
+
+                    "launchApp" -> {
+                        val targetPackage = call.argument<String>("packageName")
+                        if (targetPackage.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            try {
+                                val launch = packageManager
+                                    .getLaunchIntentForPackage(targetPackage)
+                                if (launch == null) {
+                                    result.success(false)
+                                } else {
+                                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    startActivity(launch)
+                                    result.success(true)
+                                }
+                            } catch (e: Exception) {
+                                result.error("launch_app_error", e.message, null)
+                            }
+                        }
+                    }
+
+                    "openPackageSettings" -> {
+                        val targetPackage = call.argument<String>("packageName")
+                        if (targetPackage.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            try {
+                                val settings = Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:$targetPackage")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(settings)
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("package_settings_error", e.message, null)
+                            }
+                        }
+                    }
+
                     "hasUsageAccess" -> {
                         // StorageStats yalnız bu izinle tüm paketler için okunur.
                         try {
@@ -765,6 +809,44 @@ class MainActivity : FlutterFragmentActivity() {
                 "size" to packageSize(pi.packageName, ai.uid, ai.sourceDir ?: ""),
                 // APK yedekleme: kurulum APK'sının gerçek yolu.
                 "sourceDir" to (ai.sourceDir ?: "")
+            )
+        }
+    }
+
+    /// Uygulama başına önbellek boyutu ve son kullanım zamanı.
+    ///
+    /// StorageStatsManager.cacheBytes yalnız Kullanım erişimi ile okunur;
+    /// izin yoksa boş liste döner (Dart tarafı izin ister).
+    private fun appCacheUsage(): List<Map<String, Any?>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !hasUsageAccess()) {
+            return emptyList()
+        }
+        val pm = packageManager
+        val statsManager = getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
+        val usageManager = getSystemService(Context.USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager
+        val defaultUuid = java.util.UUID(0L, 0L)
+        val now = System.currentTimeMillis()
+        val lastUsed = HashMap<String, Long>()
+        try {
+            val usage = usageManager.queryAndAggregateUsageStats(now - 365L * 24 * 3600 * 1000, now)
+            for ((pkg, st) in usage) lastUsed[pkg] = st.lastTimeUsed
+        } catch (e: Exception) {
+            // Son kullanım bilinmiyor; önbellek yine de listelenir.
+        }
+        return pm.getInstalledPackages(0).mapNotNull { pi ->
+            val ai = pi.applicationInfo ?: return@mapNotNull null
+            val cache = try {
+                statsManager.queryStatsForPackage(defaultUuid, pi.packageName, Process.myUserHandle()).cacheBytes
+            } catch (e: Exception) {
+                -1L
+            }
+            if (cache <= 0L) return@mapNotNull null
+            mapOf(
+                "name" to pm.getApplicationLabel(ai).toString(),
+                "packageName" to pi.packageName,
+                "cacheBytes" to cache,
+                "lastUsed" to (lastUsed[pi.packageName] ?: 0L),
+                "isSystem" to ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
             )
         }
     }

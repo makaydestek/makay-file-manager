@@ -1,10 +1,17 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../services/file_service.dart';
 import '../services/media_service.dart';
+import '../services/platform_service.dart';
+import '../utils/debug_log.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/tv_focusable.dart';
 import 'album_screen.dart';
+import 'common/folder_actions.dart';
 
 /// Kategori ekranı: albüm ızgarası (Görüntüler/Videolar) veya listesi (Ses).
 ///
@@ -48,11 +55,187 @@ class _MediaCategoryScreenState extends State<MediaCategoryScreen> {
   /// Görüntü/video varsayılanı ızgara; ses her zaman liste.
   late bool _grid = widget.categoryId != 'audio';
 
+  /// Albüm → gerçek klasör yolu çözümleri ("Tüm Dosyalar" vb. dahil).
+  ///
+  /// Dosya işlemleri (taşı/kopyala/yeniden adlandır/sil/sıkıştır) ve "Klasörde
+  /// aç" için gerekir; photo_manager albüm kimliğinden çözülür. Çözülemeyen
+  /// (yalnız medya kütüphanesinde olan) albümlerde menü dosya işlemlerini
+  /// gizler ve "Özellikler" galeri bilgilerini gösterir.
+  final Map<String, Future<String?>> _albumPaths = {};
+
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
   }
+
+  /// Özelliklerdeki içerik birimi ("görüntü", "video", "ses").
+  String get _itemLabel => switch (widget.categoryId) {
+        'images' => 'görüntü',
+        'videos' => 'video',
+        'audio' => 'ses',
+        _ => 'öğe',
+      };
+
+  Future<String?> _albumPath(MediaAlbum album) =>
+      _albumPaths.putIfAbsent(album.id, () async {
+        final relative = await MediaService.albumRelativePath(album.id);
+        if (relative == null || relative.isEmpty) return null;
+        return '${MediaService.storageRoot}${Platform.pathSeparator}'
+            '${relative.replaceAll('/', Platform.pathSeparator)}';
+      });
+
+  /// Klasör kartı/satırına **basılı tutuldu**: F Dosya Yöneticisi tarzındaki
+  /// alt menü (Quick Share, Yer İmi Ekle, Özellikler, Ayarlar + dosya
+  /// işlemleri) açılır.
+  Future<void> _showAlbumMenu(MediaAlbum album) async {
+    final path = await _albumPath(album);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final canTouch = path != null && await Directory(path).exists();
+    if (!mounted) return;
+    await showFolderMenu(
+      context,
+      (sheetContext) => FolderActionsSheet(
+        title: album.name,
+        path: canTouch ? path : null,
+        itemLabel: _itemLabel,
+        itemCount: album.count,
+        coverBuilder: (ctx) => FittedBox(
+          fit: BoxFit.cover,
+          child: SizedBox(
+            width: 300,
+            height: 300,
+            child: _AlbumThumb(
+              album: album,
+              categoryId: widget.categoryId,
+              size: 300,
+            ),
+          ),
+        ),
+        onOpen: canTouch ? () => _openFolder(path, album.name) : null,
+        move: canTouch
+            ? (ctx, target) => _runFolderOp(
+                ctx,
+                source: path,
+                targetDir: target,
+                move: true,
+                verb: 'taşındı',
+                name: album.name,
+              )
+            : null,
+        copy: canTouch
+            ? (ctx, target) => _runFolderOp(
+                ctx,
+                source: path,
+                targetDir: target,
+                move: false,
+                verb: 'kopyalandı',
+                name: album.name,
+              )
+            : null,
+        rename: canTouch
+            ? (ctx, name) async {
+                try {
+                  await const FileService().rename(path, name);
+                  messenger.showSnackBar(
+                    SnackBar(content: Text('"$name" olarak adlandırıldı')),
+                  );
+                } catch (e) {
+                  messenger.showSnackBar(
+                    SnackBar(content: Text('Yeniden adlandırılamadı: $e')),
+                  );
+                }
+                if (mounted) _load(fresh: true);
+              }
+            : null,
+        delete: canTouch
+            ? () async {
+                final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Klasörü sil'),
+                        content: Text(
+                          '"${album.name}" klasörü ve içindeki '
+                          '${album.count} öğe kalıcı olarak silinecek. '
+                          'Bu işlem geri alınamaz.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('İptal'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('Sil'),
+                          ),
+                        ],
+                      ),
+                    ) ??
+                    false;
+                if (!confirmed) return;
+                try {
+                  await const FileService()
+                      .deleteEntry(path, useRecycleBin: false);
+                  messenger.showSnackBar(
+                    SnackBar(content: Text('"${album.name}" silindi')),
+                  );
+                  MediaService.clearCache();
+                } catch (e) {
+                  messenger.showSnackBar(
+                    SnackBar(content: Text('Silinemedi: $e')),
+                  );
+                }
+                if (mounted) _load(fresh: true);
+              }
+            : null,
+        // Kısayol isteği arka planda gönderilir; menü kapanırken beklemeyiz.
+        pinShortcut: canTouch
+            ? () {
+                unawaited(
+                  PlatformService.pinShortcut(path: path, label: album.name),
+                );
+                return true;
+              }
+            : null,
+        compress: canTouch
+            ? () => createFolderZip(context, (path)).then((_) {
+                  if (mounted) _load(fresh: true);
+                })
+            : null,
+      ),
+    );
+  }
+
+  /// "Taşı… / Kopyala…" işlemi: aktarım çalışır, sonuç bildirilir ve albüm
+  /// listesi (adetler, kapaklar) tazelenir.
+  Future<void> _runFolderOp(
+    BuildContext hostContext, {
+    required String source,
+    required String targetDir,
+    required bool move,
+    required String verb,
+    required String name,
+  }) async {
+    final messenger = ScaffoldMessenger.of(hostContext);
+    try {
+      final result = move
+          ? await const FileService().movePath(source, targetDir)
+          : await const FileService().copyPath(source, targetDir);
+      messenger.showSnackBar(SnackBar(
+        content: Text(
+          '"$name" klasörü $verb (${result.files} dosya)',
+        ),
+      ));
+    } catch (e) {
+      logSwallowed('kategori: klasör aktarımı', e);
+      messenger.showSnackBar(SnackBar(content: Text('İşlem başarısız: $e')));
+    }
+    if (mounted) _load(fresh: true);
+  }
+
+  Future<void> _openFolder(String path, String title) =>
+      openFolderInBrowser(context, path, title: title);
 
   @override
   void initState() {
@@ -235,8 +418,29 @@ class _MediaCategoryScreenState extends State<MediaCategoryScreen> {
               rounded: 4,
             ),
             title: Text(album.name),
-            trailing: Text('(${album.count})'),
+            subtitle: Text(
+              '${album.count} $_itemLabel',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('(${album.count})'),
+                // Basılı tut/tıklamayı keşfedilebilir kıl (listede uzun
+                // basış alanın tamamında çalışır).
+                IconButton(
+                  tooltip: 'Seçenekler',
+                  icon: const Icon(Icons.more_vert_rounded, size: 20),
+                  onPressed: () => _showAlbumMenu(album),
+                ),
+              ],
+            ),
             onTap: () => _openAlbum(album),
+            // Basılı tut: F Dosya tarzı alt menü (Quick Share / Yer imi /
+            // Özellikler / Ayarlar + dosya işlemleri).
+            onLongPress: () => _showAlbumMenu(album),
           ),
         );
       },
@@ -264,6 +468,10 @@ class _MediaCategoryScreenState extends State<MediaCategoryScreen> {
           child: InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: () => _openAlbum(album),
+            // Basılı tut: F Dosya tarzı alt menü (Quick Share / Yer imi /
+            // Özellikler / Ayarlar + dosya işlemleri). Uzun basış karta
+            // yayılır; uzun basışta `onTap` tetiklenmez, albüm açılmaz.
+            onLongPress: () => _showAlbumMenu(album),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

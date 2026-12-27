@@ -8,6 +8,7 @@ import '../utils/text_utils.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/pie_chart.dart';
+import 'app_cache_screen.dart';
 import 'apps_screen.dart';
 import 'large_files_screen.dart';
 
@@ -127,7 +128,11 @@ class _StorageAnalysisScreenState extends State<StorageAnalysisScreen> {
 
     // Büyük dosya / önbellek daha ağır — ayrı arka plan görevleri.
     final largeFuture = _analysis.largeFiles(limit: kLargeSample);
-    final cacheFuture = _analysis.cacheSize();
+    // Kullanım erişimi yoksa önbellek -1 (izin gerekli) olarak gösterilir.
+    final cacheFuture = () async {
+      if (!await PlatformService.hasUsageAccess()) return null;
+      return PlatformService.appCacheUsage();
+    }();
 
     await Future.wait([
       breakdownFuture.then((breakdown) {
@@ -155,10 +160,12 @@ class _StorageAnalysisScreenState extends State<StorageAnalysisScreen> {
           _largeLoading = false;
         });
       }),
-      cacheFuture.then((cache) {
+      cacheFuture.then((apps) {
         if (!mounted) return;
         setState(() {
-          _cache = cache;
+          _cache = apps == null
+              ? -1
+              : apps.fold(0, (s, a) => s + a.cacheBytes);
           _cacheLoading = false;
         });
       }),
@@ -519,7 +526,7 @@ class _StorageAnalysisScreenState extends State<StorageAnalysisScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : Text(
-                        Formats.size(_cache),
+                        _cache < 0 ? 'İzin gerekli' : Formats.size(_cache),
                         style: theme.textTheme.titleMedium?.copyWith(
                             color: theme.colorScheme.primary,
                             fontWeight: FontWeight.bold),
@@ -528,10 +535,24 @@ class _StorageAnalysisScreenState extends State<StorageAnalysisScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Ön bellek dosyaları, uygulamalar tarafından depolanan '
-              'geçici dosyalardır.',
+              _cache < 0
+                  ? 'Uygulama önbelleklerini görmek için Kullanım erişimi '
+                      'izni verin.'
+                  : 'Uygulamaların geçici dosyaları. Son kullanıma göre '
+                      'hangi uygulamayı temizleyeceğinizi seçin.',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.outline),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const AppCacheScreen()),
+                ),
+                icon: const Icon(Icons.cleaning_services_rounded, size: 18),
+                label: Text(_cache < 0 ? 'İzin ver' : 'Önbellekleri yönet'),
+              ),
             ),
           ],
         ),

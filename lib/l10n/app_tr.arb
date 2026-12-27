@@ -21,5 +21,13 @@
     "description": "Gelişmiş bulut ekranı / diyalog başlığı"
   },
   "continueAction": "Devam",
-  "cancelAction": "Vazgeç"
+  "cancelAction": "Vazgeç",
+  "aboutHeading": "ℹ️ Hakkında",
+  "aboutVersion": "Sürüm: {version}",
+  "@aboutVersion": {"placeholders": {"version": {"type": "String"}}},
+  "aboutDeveloper": "Geliştirici",
+  "aboutDescription": "Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY tarafından yapılmıştır.",
+  "aboutCopyright": "© 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için hazırlanmıştır.",
+  "updateCheckAction": "🔄 Güncelleme kontrol et",
+  "updateChecking": "Kontrol ediliyor…"
 }

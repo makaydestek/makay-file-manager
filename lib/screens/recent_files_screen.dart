@@ -230,6 +230,9 @@ class _RecentFilesScreenState extends State<RecentFilesScreen>
       _cleared = true;
       _selected.clear();
     });
+    // This action marks every currently listed recent file as seen, so its
+    // home card's new value is known without waiting for a storage scan.
+    CategorySizeService.publishLabel('recent', '0 B');
     // "Temizleme" yalnız listeyi boşaltır ama Ana Sayfa'daki "Yeni Dosyalar"
     // kartındaki boyutun da bunu izlemesi gerekir: invalidate önbelleği
     // silip kendiliğinden taze hesap da tetikler.

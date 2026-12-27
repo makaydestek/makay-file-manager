@@ -1,14 +1,18 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../services/heavy_scan.dart';
 import '../services/platform_service.dart';
+import '../services/recent_activity_store.dart';
 import '../utils/formats.dart';
 import '../widgets/apk_install_dialog.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/tv_focusable.dart';
+
+enum _AppSortMode { nameAsc, nameDesc, sizeAsc, sizeDesc }
 
 /// Uygulamalar ekranı: Tümü / İndirilenler (APK'lar) / Dahili (sistem).
 ///
@@ -32,7 +36,7 @@ class _AppsScreenState extends State<AppsScreen>
   List<InstalledApp> _apps = [];
   List<File> _apkFiles = [];
   bool _loading = true;
-  bool _sortDesc = true;
+  _AppSortMode _sortMode = _AppSortMode.sizeDesc;
   bool _showSystemApps = true;
 
   /// StorageStats izni yoksa boyutlar yalnız base.apk kadar görünür;
@@ -68,8 +72,7 @@ class _AppsScreenState extends State<AppsScreen>
     final apps = List<InstalledApp>.of(await PlatformService.installedApps());
     final apks = await _downloadedApks();
     final usage = await PlatformService.hasUsageAccess();
-    apps.sort((a, b) =>
-        _sortDesc ? b.size.compareTo(a.size) : a.size.compareTo(b.size));
+    _sortApps(apps);
     if (!mounted) return;
     setState(() {
       _apps = apps;
@@ -101,7 +104,7 @@ class _AppsScreenState extends State<AppsScreen>
             icon: const Icon(Icons.search_rounded),
             onPressed: () => showSearch(
               context: context,
-              delegate: _AppSearchDelegate(_apps),
+              delegate: _AppSearchDelegate(_apps, _appActions),
             ),
           ),
           IconButton(
@@ -114,17 +117,27 @@ class _AppsScreenState extends State<AppsScreen>
                 ? 'Sistem uygulamalarını gizle'
                 : 'Sistem uygulamalarını göster',
           ),
-          IconButton(
+          PopupMenuButton<_AppSortMode>(
             icon: const Icon(Icons.sort_rounded),
-            onPressed: () {
-              setState(() {
-                _sortDesc = !_sortDesc;
-                _apps.sort((a, b) => _sortDesc
-                    ? b.size.compareTo(a.size)
-                    : a.size.compareTo(b.size));
-              });
-            },
-            tooltip: 'Boyuta göre sırala',
+            tooltip: 'Sırala',
+            initialValue: _sortMode,
+            onSelected: (mode) => setState(() {
+              _sortMode = mode;
+              _sortApps(_apps);
+            }),
+            itemBuilder: (context) => [
+              for (final mode in _AppSortMode.values)
+                CheckedPopupMenuItem<_AppSortMode>(
+                  value: mode,
+                  checked: _sortMode == mode,
+                  child: Text(switch (mode) {
+                    _AppSortMode.nameAsc => 'Ada göre (A → Z)',
+                    _AppSortMode.nameDesc => 'Ada göre (Z → A)',
+                    _AppSortMode.sizeAsc => 'Boyut (küçükten büyüğe)',
+                    _AppSortMode.sizeDesc => 'Boyut (büyükten küçüğe)',
+                  }),
+                ),
+            ],
           ),
         ],
         bottom: TabBar(
@@ -158,6 +171,21 @@ class _AppsScreenState extends State<AppsScreen>
               ],
             ),
     );
+  }
+
+  void _sortApps(List<InstalledApp> apps) {
+    apps.sort((a, b) {
+      final comparison = switch (_sortMode) {
+        _AppSortMode.nameAsc || _AppSortMode.nameDesc =>
+          a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        _AppSortMode.sizeAsc || _AppSortMode.sizeDesc =>
+          a.size.compareTo(b.size),
+      };
+      return _sortMode == _AppSortMode.nameDesc ||
+              _sortMode == _AppSortMode.sizeDesc
+          ? -comparison
+          : comparison;
+    });
   }
 
   /// Boyutlar yalnız base.apk kadar görünüyor: tam boyut (uygulama +
@@ -345,21 +373,41 @@ class _AppsScreenState extends State<AppsScreen>
           scale: 1.02,
           child: ListTile(
             leading: AppIcon(app),
-            title: Text(app.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(app.packageName),
-            trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  app.size > 0 ? Formats.size(app.size) : '—',
-                  style:
-                      TextStyle(color: Theme.of(context).colorScheme.primary),
-                ),
-                if (app.versionName.isNotEmpty)
-                  Text(app.versionName,
-                      style: Theme.of(context).textTheme.bodySmall),
-              ],
+            title: Text(
+              app.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              app.packageName,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: SizedBox(
+              width: 112,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    app.size > 0 ? Formats.size(app.size) : '—',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  if (app.versionName.isNotEmpty)
+                    Text(
+                      app.versionName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
             ),
             onTap: () => _appActions(app),
           ),
@@ -370,6 +418,7 @@ class _AppsScreenState extends State<AppsScreen>
 
   /// Uygulama işlemleri: APK yedekleme + sistem ayarları.
   Future<void> _appActions(InstalledApp app) async {
+    unawaited(RecentActivityStore.recordApp(app.packageName, app.name));
     final action = await showModalBottomSheet<String>(
       context: context,
       builder: (context) => SafeArea(
@@ -383,11 +432,21 @@ class _AppsScreenState extends State<AppsScreen>
             ),
             const Divider(height: 1),
             ListTile(
+              leading: const Icon(Icons.open_in_new_rounded),
+              title: const Text('Uygulamayı aç'),
+              onTap: () => Navigator.pop(context, 'launch'),
+            ),
+            ListTile(
               leading: const Icon(Icons.save_alt_rounded),
               title: const Text('APK\'yı yedekle'),
               subtitle: const Text('Kurulum APK\'sını Download klasörüne kopyalar'),
               enabled: app.sourceDir.isNotEmpty,
               onTap: () => Navigator.pop(context, 'backup'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_applications_rounded),
+              title: const Text('Sistem uygulama ayarları'),
+              onTap: () => Navigator.pop(context, 'settings'),
             ),
             ListTile(
               leading: const Icon(Icons.info_outline_rounded),
@@ -398,7 +457,23 @@ class _AppsScreenState extends State<AppsScreen>
         ),
       ),
     );
+    if (action == 'launch') {
+      final opened = await PlatformService.launchApp(app.packageName);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Uygulama açılamadı.')),
+        );
+      }
+    }
     if (action == 'backup') _backupApk(app);
+    if (action == 'settings') {
+      final opened = await PlatformService.openPackageSettings(app.packageName);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Uygulama ayarları açılamadı.')),
+        );
+      }
+    }
     if (action == 'info') _showAppInfo(app);
   }
 
@@ -458,9 +533,10 @@ class _AppsScreenState extends State<AppsScreen>
 }
 
 class _AppSearchDelegate extends SearchDelegate<String> {
-  _AppSearchDelegate(this.apps);
+  _AppSearchDelegate(this.apps, this.onActivate);
 
   final List<InstalledApp> apps;
+  final Future<void> Function(InstalledApp app) onActivate;
 
   @override
   List<Widget>? buildActions(BuildContext context) => [
@@ -495,9 +571,25 @@ class _AppSearchDelegate extends SearchDelegate<String> {
         final app = results[index];
         return ListTile(
           leading: AppIcon(app),
-          title: Text(app.name),
-          subtitle: Text(app.packageName),
-          trailing: Text(app.size > 0 ? Formats.size(app.size) : '—'),
+          title: Text(app.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            app.packageName,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: SizedBox(
+            width: 72,
+            child: Text(
+              app.size > 0 ? Formats.size(app.size) : '—',
+              maxLines: 1,
+              textAlign: TextAlign.end,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          onTap: () {
+            close(context, '');
+            onActivate(app);
+          },
         );
       },
     );

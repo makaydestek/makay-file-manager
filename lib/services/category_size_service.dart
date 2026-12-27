@@ -70,8 +70,60 @@ class CategorySizeService {
   static const resumeMinInterval = Duration(seconds: 8);
 
   /// Kategori kimliği → başlık altı metin (ör. "1,5 GB", "3 hesap").
-  static final ValueNotifier<Map<String, String>> labels =
-      ValueNotifier(const {});
+  static final ValueNotifier<Map<String, String>> labels = ValueNotifier(
+    const {},
+  );
+
+  /// Publishes a value already known by the screen that performed the change.
+  /// A full background scan still follows to reconcile other categories.
+  static void publishLabel(String key, String value) {
+    labels.value = Map.unmodifiable({...labels.value, key: value});
+  }
+
+  /// İndirilenler ve Belgeler kartlarını ağır cihaz taramasını beklemeden
+  /// günceller. Yalnızca kök `Download`/`Documents` klasörlerini sayar (küçük
+  /// tarama); medya ve Yeni Dosyalar değerleri arka plan taramasıyla sonra gelir.
+  static Future<void> refreshFolderLabels() async {
+    if (!Platform.isAndroid) return;
+    const root = '/storage/emulated/0';
+    try {
+      final stats = await Isolate.run(
+        () => (
+          downloads: dirStats('$root/Download', skipHidden: true),
+          documents: dirStats('$root/Documents', skipHidden: true),
+        ),
+      );
+      publishLabel('downloads', _folderLabel(stats.downloads));
+      publishLabel('documents', _folderLabel(stats.documents));
+    } catch (e) {
+      logSwallowed('kategori boyutu: hızlı klasör yenileme', e);
+    }
+  }
+
+  static String _folderLabel(({int bytes, int count}) stats) => stats.count > 0
+      ? '${Formats.size(stats.bytes)} (${stats.count})'
+      : Formats.size(stats.bytes);
+
+  static int _appsRequest = 0;
+
+  /// Uygulama özeti dosya taramasından bağımsız güncellenir.
+  static Future<void> refreshApps() async {
+    if (!Platform.isAndroid) return;
+    final request = ++_appsRequest;
+    try {
+      final apps = await PlatformService.installedApps();
+      if (request != _appsRequest || apps.isEmpty) return;
+      final bytes = apps.fold<int>(
+        0,
+        (sum, app) => sum + (app.size > 0 ? app.size : 0),
+      );
+      if (bytes > 0) {
+        publishLabel('apps', '${Formats.size(bytes)} (${apps.length})');
+      }
+    } catch (e) {
+      logSwallowed('kategori boyutu: uygulama boyutları', e);
+    }
+  }
 
   static bool _running = false;
 
@@ -130,6 +182,8 @@ class CategorySizeService {
   /// hesap bitiminde yeniden çalıştırılır. Yoksa kullanıcı "Yenile" dese
   /// bile bayat etiket değişmezdi.
   static Future<void> refresh({bool force = false}) async {
+    // Zorunlu yenilemede klasör kartları tam taramayı beklemeden güncellenir.
+    if (force) unawaited(refreshFolderLabels());
     if (_running) {
       if (force) _pendingForce = true;
       return;
@@ -146,11 +200,11 @@ class CategorySizeService {
       final gen = _generation;
       final cached = await _readCache();
       if (cached != null) {
-        labels.value = Map.unmodifiable(cached.$2);
-        final fresh =
-            DateTime.now().difference(cached.$1) < cacheMaxAge;
+        labels.value = Map.unmodifiable({...cached.$2, ...labels.value});
+        final fresh = DateTime.now().difference(cached.$1) < cacheMaxAge;
         if (fresh && !force) return;
       }
+      unawaited(refreshApps());
       final result = await _compute();
 
       // Tarama sırasında dosya işlemi yapıldı (invalidate): sonuç bayattır,
@@ -169,6 +223,7 @@ class CategorySizeService {
       // gerçekten üretilmeyenler devralınır.
       final merged = <String, String>{...result.values};
       final old = labels.value;
+      if (old['apps'] != null) merged['apps'] = old['apps']!;
       final stale = {...result.keepKeys, ...result.inheritedKeys};
       for (final key in stale) {
         final prev = old[key];
@@ -206,9 +261,13 @@ class CategorySizeService {
   /// Son hesaplama çok yeniyse (app'ler arası hızlı geçiş) tarama tekrar
   /// edilmez.
   static Future<void> refreshOnResume() async {
+    unawaited(refreshFolderLabels());
     final last = _lastSuccessAt;
-    if (last != null &&
-        DateTime.now().difference(last) < resumeMinInterval) {
+    if (_running ||
+        (last != null && DateTime.now().difference(last) < resumeMinInterval)) {
+      unawaited(refreshApps());
+    }
+    if (last != null && DateTime.now().difference(last) < resumeMinInterval) {
       // Önbellek zaten taze; yalnız bayatlık payı dolduysa hesaplar.
       return refresh();
     }
@@ -231,12 +290,14 @@ class CategorySizeService {
   /// * [scanOk] — klasör taraması başarılı mı; false ise önbelleğe
   ///   yazılmaz (bkz. [refresh]).
   static Future<
-      ({
-        Map<String, String> values,
-        Set<String> keepKeys,
-        Set<String> inheritedKeys,
-        bool scanOk,
-      })> _compute() async {
+    ({
+      Map<String, String> values,
+      Set<String> keepKeys,
+      Set<String> inheritedKeys,
+      bool scanOk,
+    })
+  >
+  _compute() async {
     final out = <String, String>{};
     final keep = <String>{};
 
@@ -289,23 +350,6 @@ class CategorySizeService {
               : Formats.size(e.value);
         }
       }
-
-      // Uygulamalar: yüklü paket boyutları toplamı + adet (F Dosya
-      // Yöneticisi'ndeki gibi "13,9 GB (53)"). Boyut StorageStats ile
-      // okunur; izin yoksa platform katmanı base.apk boyutuna düşer.
-      try {
-        final apps = await PlatformService.installedApps();
-        final appsBytes =
-            apps.fold<int>(0, (sum, a) => sum + (a.size > 0 ? a.size : 0));
-        if (appsBytes > 0 && apps.isNotEmpty) {
-          out['apps'] = '${Formats.size(appsBytes)} (${apps.length})';
-        } else {
-          keep.add('apps'); // bilgi gelmedi: önceki değer korunur
-        }
-      } catch (e) {
-        logSwallowed('kategori boyutu: uygulama boyutları', e);
-        keep.add('apps');
-      }
     }
 
     // Bağlantılı hesap sayıları (Bulut / Uzak). Boşsa anahtar YOK sayılır
@@ -325,7 +369,12 @@ class CategorySizeService {
       keep.add('remote');
     }
 
-    return (values: out, keepKeys: keep, inheritedKeys: inherited, scanOk: scanOk);
+    return (
+      values: out,
+      keepKeys: keep,
+      inheritedKeys: inherited,
+      scanOk: scanOk,
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -418,18 +467,69 @@ class CategorySizeService {
   /// için kullanılır; kart ekranla aynı dosyaları sayar.
   static String? categoryOfExtension(String ext) {
     switch (ext.toLowerCase()) {
-      case 'png' || 'jpg' || 'jpeg' || 'gif' || 'webp' || 'bmp' || 'svg' ||
-        'heic' || 'heif' || 'tif' || 'tiff' || 'raw' || 'dng' || 'ico':
+      case 'png' ||
+          'jpg' ||
+          'jpeg' ||
+          'gif' ||
+          'webp' ||
+          'bmp' ||
+          'svg' ||
+          'heic' ||
+          'heif' ||
+          'tif' ||
+          'tiff' ||
+          'raw' ||
+          'dng' ||
+          'ico':
         return 'images';
-      case 'mp4' || 'mkv' || 'avi' || 'mov' || 'webm' || 'flv' || '3gp' ||
-        'm4v' || 'ts' || 'wmv' || 'mpg' || 'mpeg' || 'ogv' || '3g2':
+      case 'mp4' ||
+          'mkv' ||
+          'avi' ||
+          'mov' ||
+          'webm' ||
+          'flv' ||
+          '3gp' ||
+          'm4v' ||
+          'ts' ||
+          'wmv' ||
+          'mpg' ||
+          'mpeg' ||
+          'ogv' ||
+          '3g2':
         return 'videos';
-      case 'mp3' || 'm4a' || 'aac' || 'flac' || 'ogg' || 'opus' || 'wav' ||
-        'wma' || 'amr' || 'mid' || 'mka' || 'ape':
+      case 'mp3' ||
+          'm4a' ||
+          'aac' ||
+          'flac' ||
+          'ogg' ||
+          'opus' ||
+          'wav' ||
+          'wma' ||
+          'amr' ||
+          'mid' ||
+          'mka' ||
+          'ape':
         return 'audio';
-      case 'pdf' || 'doc' || 'docx' || 'xls' || 'xlsx' || 'ppt' || 'pptx' ||
-        'txt' || 'csv' || 'rtf' || 'odt' || 'ods' || 'odp' || 'md' || 'epub' ||
-        'json' || 'xml' || 'html' || 'htm' || 'log':
+      case 'pdf' ||
+          'doc' ||
+          'docx' ||
+          'xls' ||
+          'xlsx' ||
+          'ppt' ||
+          'pptx' ||
+          'txt' ||
+          'csv' ||
+          'rtf' ||
+          'odt' ||
+          'ods' ||
+          'odp' ||
+          'md' ||
+          'epub' ||
+          'json' ||
+          'xml' ||
+          'html' ||
+          'htm' ||
+          'log':
         return 'documents';
       default:
         return null;
@@ -461,11 +561,7 @@ class CategorySizeService {
     final downloads = dirStats('$root${sep}Download', skipHidden: true);
     final documents = dirStats('$root${sep}Documents', skipHidden: true);
     final media = classifySizesAndCounts(root, maxEntries: maxEntries);
-    final recent = recentStats(
-      root,
-      maxEntries: maxEntries,
-      seen: seenRecent,
-    );
+    final recent = recentStats(root, maxEntries: maxEntries, seen: seenRecent);
     return {
       'downloads': downloads.bytes,
       'downloads_n': downloads.count,
@@ -489,27 +585,15 @@ class CategorySizeService {
   static Map<String, int> classifySizes(
     String root, {
     int maxEntries = 60000,
-  }) =>
-      classifySizesAndCounts(root, maxEntries: maxEntries).sizes;
+  }) => classifySizesAndCounts(root, maxEntries: maxEntries).sizes;
 
   /// Medya boyutu + adet (tek yürüyüş).
   @visibleForTesting
   static ({Map<String, int> sizes, Map<String, int> counts})
-      classifySizesAndCounts(
-    String root, {
-    int maxEntries = 60000,
-  }) {
+  classifySizesAndCounts(String root, {int maxEntries = 60000}) {
     final sep = Platform.pathSeparator;
-    final totals = <String, int>{
-      'images': 0,
-      'videos': 0,
-      'audio': 0,
-    };
-    final counts = <String, int>{
-      'images': 0,
-      'videos': 0,
-      'audio': 0,
-    };
+    final totals = <String, int>{'images': 0, 'videos': 0, 'audio': 0};
+    final counts = <String, int>{'images': 0, 'videos': 0, 'audio': 0};
     var visited = 0;
     final stack = <String>[
       for (final folder in _scanFolders) '$root$sep$folder',
@@ -599,8 +683,7 @@ class CategorySizeService {
     String root, {
     int maxEntries = 60000,
     Set<String> seen = const {},
-  }) =>
-      recentStats(root, maxEntries: maxEntries, seen: seen).bytes;
+  }) => recentStats(root, maxEntries: maxEntries, seen: seen).bytes;
 
   @visibleForTesting
   static ({int bytes, int count}) recentStats(
@@ -674,7 +757,8 @@ class CategorySizeService {
       if (raw == null || raw.isEmpty) return null;
       final map = jsonDecode(raw) as Map<String, Object?>;
       final at = DateTime.fromMillisecondsSinceEpoch(
-          (map['at'] as num?)?.toInt() ?? 0);
+        (map['at'] as num?)?.toInt() ?? 0,
+      );
       final values = (map['values'] as Map<String, Object?>?) ?? const {};
       final parsed = <String, String>{
         for (final e in values.entries) e.key: '${e.value}',
@@ -721,10 +805,9 @@ class _SizeScanRequest {
 /// İzolat giriş noktası: kapanış yerine üst düzey fonksiyon kullanılır.
 void _scanIsolateEntry(_SizeScanRequest req) {
   try {
-    req.reply.send(CategorySizeService.scan(
-      req.root,
-      seenRecent: req.seenRecent.toSet(),
-    ));
+    req.reply.send(
+      CategorySizeService.scan(req.root, seenRecent: req.seenRecent.toSet()),
+    );
   } catch (_) {
     req.reply.send(const <String, int>{});
   }

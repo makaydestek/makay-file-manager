@@ -11,9 +11,12 @@ import '../services/browser_tab_store.dart';
 import '../services/category_size_service.dart';
 import '../services/clipboard_manager.dart';
 import '../services/file_service.dart';
+import '../services/platform_service.dart';
+import '../services/recent_activity_store.dart';
 import '../utils/file_opener.dart';
 import '../utils/folder_watcher.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/file_thumbnail.dart';
 import '../widgets/folder_tree_panel.dart';
 import '../widgets/path_chips.dart';
 import '../widgets/root_header.dart';
@@ -21,6 +24,7 @@ import 'archive_screen.dart';
 import 'browser/browser_body.dart';
 import 'browser/browser_file_actions.dart';
 import 'browser/browser_row_menu.dart';
+import 'common/folder_actions.dart';
 
 /// Önizleme uzantıları ve dosya açma mantığı [FileOpener]'da ortaktır
 /// (tarayıcı + cihaz geneli arama); buraya tekrar tanımlanmaz.
@@ -139,6 +143,9 @@ class _BrowserScreenState extends State<BrowserScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _path = widget.rootPath ?? '';
+    if (_path.isNotEmpty) {
+      unawaited(RecentActivityStore.recordFolder(_path, widget.title));
+    }
     BookmarkStore.load();
     _load();
     _startWatching();
@@ -156,6 +163,11 @@ class _BrowserScreenState extends State<BrowserScreen>
     _sizeRefreshTimer?.cancel();
     _searchController.dispose();
     if (_sizesDirty) {
+      // The route is closing after filesystem changes; start the refresh now
+      // instead of waiting for the watcher debounce to expire.
+      _sizesDirty = false;
+      // Kart değerleri kök klasörden hesaplanır; invalidate hızlı klasör
+      // yenilemesini de başlatır (alt klasör yolu burada kullanılmaz).
       unawaited(CategorySizeService.invalidate());
     }
     super.dispose();
@@ -188,7 +200,7 @@ class _BrowserScreenState extends State<BrowserScreen>
 
   void _scheduleSizeRefresh() {
     _sizesDirty = true;
-    _sizeRefreshTimer ??= Timer(const Duration(seconds: 2), () {
+    _sizeRefreshTimer ??= Timer(const Duration(milliseconds: 250), () {
       _sizeRefreshTimer = null;
       _sizesDirty = false;
       unawaited(CategorySizeService.invalidate());
@@ -316,6 +328,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       return;
     }
     if (e.isDirectory) {
+      unawaited(RecentActivityStore.recordFolder(e.path, e.name));
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => BrowserScreen(
@@ -327,6 +340,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       );
       if (mounted) _load();
     } else {
+      unawaited(RecentActivityStore.recordFile(e.path, e.name));
       _openPreview(e);
     }
   }
@@ -367,6 +381,7 @@ class _BrowserScreenState extends State<BrowserScreen>
     final sep = Platform.pathSeparator;
     final i = path.lastIndexOf(sep);
     final name = i >= 0 ? path.substring(i + 1) : path;
+    unawaited(RecentActivityStore.recordFolder(path, name));
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => BrowserScreen(
@@ -375,6 +390,262 @@ class _BrowserScreenState extends State<BrowserScreen>
           showHomeShortcut: widget.showHomeShortcut,
           showRootDrawer: path == _storageRoot || path == widget.rootPath,
         ),
+      ),
+    );
+  }
+
+  Widget _quickPlacesBar() => SizedBox(
+        height: 42,
+        child: Row(
+          children: [
+            Expanded(
+              child: ValueListenableBuilder<List<Bookmark>>(
+                valueListenable: BookmarkStore.list,
+                builder: (context, bookmarks, _) {
+                  final isSaved = bookmarks.any((item) => item.path == _path);
+                  return InkWell(
+                    onTap: _showFavorites,
+                    onLongPress: _bookmarkCurrentFolder,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            isSaved ? Icons.star_rounded : Icons.star_border_rounded,
+                            size: 19,
+                            color: isSaved
+                                ? Theme.of(context).colorScheme.primary
+                                : null,
+                          ),
+                          const SizedBox(width: 6),
+                          const Text('Favoriler'),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const VerticalDivider(width: 1, indent: 8, endIndent: 8),
+            Expanded(
+              child: InkWell(
+                onTap: _showRecentActivities,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.history_rounded, size: 19),
+                      SizedBox(width: 6),
+                      Text('Geçmiş'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _bookmarkCurrentFolder() async {
+    final separator = Platform.pathSeparator;
+    final index = _path.lastIndexOf(separator);
+    final name = index >= 0 ? _path.substring(index + 1) : _path;
+    final added = await BookmarkStore.toggle(
+      path: _path,
+      name: name.isEmpty ? widget.title : name,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(added ? 'Favorilere eklendi' : 'Favorilerden kaldırıldı'),
+      ),
+    );
+  }
+
+  Future<void> _showFavorites() async {
+    await BookmarkStore.load();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ValueListenableBuilder<List<Bookmark>>(
+          valueListenable: BookmarkStore.list,
+          builder: (context, bookmarks, _) => SizedBox(
+            height: MediaQuery.sizeOf(context).height * .55,
+            child: bookmarks.isEmpty
+                ? const Center(child: Text('Henüz favori klasör yok.'))
+                : ListView(
+                    children: [
+                      for (final bookmark in bookmarks)
+                        ListTile(
+                          leading: const Icon(Icons.folder_rounded),
+                          title: Text(bookmark.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(bookmark.path, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            _navigateToPath(bookmark.path);
+                          },
+                          trailing: IconButton(
+                            tooltip: 'Favorilerden kaldır',
+                            icon: const Icon(Icons.star_rounded),
+                            onPressed: () => BookmarkStore.remove(bookmark.path),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showRecentActivities() async {
+    await RecentActivityStore.load();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ValueListenableBuilder<List<RecentActivity>>(
+          valueListenable: RecentActivityStore.list,
+          builder: (context, activities, _) => SizedBox(
+            height: MediaQuery.sizeOf(context).height * .65,
+            child: activities.isEmpty
+                ? const Center(child: Text('Geçmiş boş.'))
+                : ListView(
+                    children: [
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: RecentActivityStore.clear,
+                          icon: const Icon(Icons.delete_sweep_rounded),
+                          label: const Text('Geçmişi temizle'),
+                        ),
+                      ),
+                      for (final activity in activities)
+                        ListTile(
+                          leading: Icon(switch (activity.kind) {
+                            RecentActivityKind.folder => Icons.folder_rounded,
+                            RecentActivityKind.file => Icons.insert_drive_file_rounded,
+                            RecentActivityKind.app => Icons.apps_rounded,
+                          }),
+                          title: Text(activity.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            activity.kind == RecentActivityKind.app
+                                ? 'Uygulama'
+                                : activity.path,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(_openRecentActivity(activity));
+                          },
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openRecentActivity(RecentActivity activity) async {
+    switch (activity.kind) {
+      case RecentActivityKind.folder:
+        _navigateToPath(activity.path);
+        return;
+      case RecentActivityKind.file:
+        try {
+          final file = File(activity.path);
+          final stat = await file.stat();
+          if (!mounted) return;
+          await FileOpener.openFile(
+            context,
+            FileEntry(
+              name: activity.name,
+              path: activity.path,
+              isDirectory: false,
+              size: stat.size,
+              modified: stat.modified,
+            ),
+          );
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Bu dosya artık kullanılamıyor.')),
+            );
+          }
+        }
+        return;
+      case RecentActivityKind.app:
+        final opened = await PlatformService.launchApp(activity.packageName);
+        if (!opened && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Uygulama açılamadı.')),
+          );
+        }
+        return;
+    }
+  }
+
+  /// Klasöre **basılı tutuldu**: bu ekrandaki klasörler (Medya klasörleri
+  /// dahil) için F Dosya tarzı alt menü açılır. Seçim moduna girmek için bu
+  /// satırların sağındaki "⋮ → Seç" kullanılır.
+  Future<void> _folderMenu(FileEntry e) async {
+    final messenger = ScaffoldMessenger.of(context);
+    String message(String text) {
+      messenger.showSnackBar(SnackBar(content: Text(text)));
+      return text;
+    }
+
+    await showFolderMenu(
+      context,
+      (sheetContext) => FolderActionsSheet(
+        title: e.name,
+        path: e.path,
+        coverBuilder: (ctx) => FileThumbnail(
+          entry: e,
+          size: 300,
+          borderRadius: 10,
+        ),
+        onOpen: () {
+          if (!mounted) return;
+          unawaited(_open(e));
+        },
+        move: (ctx, target) async {
+          try {
+            final result = await _service.movePath(e.path, target);
+            if (mounted) _load(quiet: true);
+            message('"${e.name}" klasörü taşındı (${result.files} dosya)');
+          } catch (err) {
+            message('Taşınamadı: $err');
+          }
+        },
+        copy: (ctx, target) async {
+          try {
+            final result = await _service.copyPath(e.path, target);
+            if (mounted) _load(quiet: true);
+            message('"${e.name}" klasörü kopyalandı (${result.files} dosya)');
+          } catch (err) {
+            message('Kopyalanamadı: $err');
+          }
+        },
+        rename: (ctx, name) async {
+          // İndeks kaymasına karşı güncel girdi yoldan bulunur.
+          final current =
+              _entries.where((x) => x.path == e.path).firstOrNull ?? e;
+          await renameTo(current, name);
+        },
+        delete: () => deleteEntries([e]),
+        pinShortcut: () {
+          unawaited(PlatformService.pinShortcut(path: e.path, label: e.name));
+          return true;
+        },
+        compress: () => compressToZip([e]),
       ),
     );
   }
@@ -449,6 +720,8 @@ class _BrowserScreenState extends State<BrowserScreen>
         onOpen: _open,
         onToggleSelect: _toggleSelect,
         onRowMenu: _rowMenu,
+        // Klasöre basılı tut: alt menü (dosyalar üretimde seçime girer).
+        onRowLongPress: _folderMenu,
       );
 
   @override
@@ -656,6 +929,8 @@ class _BrowserScreenState extends State<BrowserScreen>
         children: [
           // Yer tutucu: ListenableBuilder'ı gövdede tutmak için.
           Offstage(child: clipboard),
+          if (!_selecting && !_searchActive && _path.isNotEmpty)
+            _quickPlacesBar(),
           // Açık sekmeler şeridi.
           ValueListenableBuilder<List<BrowserTab>>(
             valueListenable: BrowserTabStore.tabs,

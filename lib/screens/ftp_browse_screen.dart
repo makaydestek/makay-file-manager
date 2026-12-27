@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
+
+import 'dart:io';
+
 import 'package:ftpconnect/ftpconnect.dart';
 
 import '../models/remote_item.dart';
+import '../services/ftp_media_stream.dart';
 import '../services/ftp_session.dart';
+import '../services/local_file_picker.dart';
+import '../services/remote_text_editor.dart';
 import '../services/remote_service.dart';
+import '../services/remote_transfer_service.dart';
 import 'remote/remote_browse_scaffold.dart';
 
 /// Uzak FTP sunucusunda gezinme (kalıcı oturum + F-FM tarzı uzak tarayıcı).
@@ -29,9 +36,7 @@ class _FtpBrowseScreenState extends State<FtpBrowseScreen> {
   @override
   void initState() {
     super.initState();
-    _path = widget.location.startPath.isEmpty
-        ? '/'
-        : widget.location.startPath;
+    _path = widget.location.startPath.isEmpty ? '/' : widget.location.startPath;
     _connectAndLoad();
   }
 
@@ -73,7 +78,10 @@ class _FtpBrowseScreenState extends State<FtpBrowseScreen> {
     }
   }
 
-  Future<void> _load({bool keepSession = false, bool forceRefresh = false}) async {
+  Future<void> _load({
+    bool keepSession = false,
+    bool forceRefresh = false,
+  }) async {
     final gen = ++_loadGen;
     setState(() {
       _loading = true;
@@ -84,8 +92,7 @@ class _FtpBrowseScreenState extends State<FtpBrowseScreen> {
     try {
       _session ??= await FtpSession.connect(widget.location);
       if (forceRefresh) _session!.invalidateCache(_path);
-      final entries =
-          await _session!.list(_path, forceRefresh: forceRefresh);
+      final entries = await _session!.list(_path, forceRefresh: forceRefresh);
       if (!mounted || gen != _loadGen) return;
       setState(() {
         _items = [
@@ -106,8 +113,7 @@ class _FtpBrowseScreenState extends State<FtpBrowseScreen> {
         try {
           _session?.destroy();
           _session = await FtpSession.connect(widget.location);
-          final entries =
-              await _session!.list(_path, forceRefresh: true);
+          final entries = await _session!.list(_path, forceRefresh: true);
           if (!mounted || gen != _loadGen) return;
           setState(() {
             _items = [
@@ -152,6 +158,70 @@ class _FtpBrowseScreenState extends State<FtpBrowseScreen> {
     _load();
   }
 
+  Future<void> _upload() async {
+    final f = await pickLocalFile(context);
+    if (f == null) return;
+    await _uploadFile(f);
+  }
+
+  Future<void> _uploadFile(File f) async {
+    _session ??= await FtpSession.connect(widget.location);
+    await _session!.upload(_join(f.uri.pathSegments.last), f);
+    await _load(forceRefresh: true);
+  }
+
+  Future<void> _editRemote(RemoteItem item) async => editRemoteText(
+    context,
+    item,
+    download: (f) async {
+      _session ??= await FtpSession.connect(widget.location);
+      await _session!.download(item.remotePath, f);
+    },
+    upload: (f) async {
+      _session ??= await FtpSession.connect(widget.location);
+      await _session!.upload(item.remotePath, f);
+      await _load(forceRefresh: true);
+    },
+  );
+
+  Future<void> _mkdir() async {
+    final n = await askRemoteName(context, 'Yeni uzak klasör');
+    if (n == null || n.isEmpty) return;
+    _session ??= await FtpSession.connect(widget.location);
+    await _session!.mkdir(_join(n));
+    await _load(forceRefresh: true);
+  }
+
+  Future<void> _rename(RemoteItem e) async {
+    final n = await askRemoteName(context, 'Yeniden adlandır', initial: e.name);
+    if (n == null || n.isEmpty || n == e.name) return;
+    _session ??= await FtpSession.connect(widget.location);
+    await _session!.rename(e.remotePath, _join(n));
+    await _load(forceRefresh: true);
+  }
+
+  Future<void> _delete(RemoteItem e) async {
+    if (!await confirmRemoteDelete(context, e.name)) return;
+    await RemoteTransferService.deleteRemoteItem(widget.location, e);
+    await _load(forceRefresh: true);
+  }
+
+  Future<List<RemoteItem>> _listRemote(String path) async {
+    _session ??= await FtpSession.connect(widget.location);
+    final rows = await _session!.list(path, forceRefresh: true);
+    String join(String n) => path.endsWith('/') ? '$path$n' : '$path/$n';
+    return [
+      for (final e in rows)
+        RemoteItem(
+          name: e.name,
+          remotePath: join(e.name),
+          isDir: e.type == FTPEntryType.dir || e.type == FTPEntryType.link,
+          size: e.size ?? 0,
+          modified: e.modifyTime,
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return RemoteBrowseScaffold(
@@ -161,6 +231,7 @@ class _FtpBrowseScreenState extends State<FtpBrowseScreen> {
       crumbs: _crumbs,
       canGoUp: _path != '/' && _path.isNotEmpty,
       locationKey: _locationKey,
+      location: widget.location,
       items: _items,
       loading: _loading,
       error: _error,
@@ -179,6 +250,38 @@ class _FtpBrowseScreenState extends State<FtpBrowseScreen> {
         _session ??= await FtpSession.connect(widget.location);
         return _session!.downloadBytes(item.remotePath);
       },
+      openMediaDirectly: (item) async {
+        _session ??= await FtpSession.connect(widget.location);
+        await FtpMediaStream.open(
+          context,
+          session: _session!,
+          item: item,
+        );
+      },
+      onUpload: _upload,
+      onUploadFile: _uploadFile,
+      onCopyToPath: (item, path) async {
+        _session ??= await FtpSession.connect(widget.location);
+        final destination = await FtpSession.connect(widget.location);
+        try {
+          await _session!.copyTo(destination, item.remotePath, path);
+        } finally {
+          await destination.close();
+        }
+      },
+      onCreateDirectoryAt: (path) async {
+        _session ??= await FtpSession.connect(widget.location);
+        await _session!.mkdir(path);
+      },
+      onMoveToPath: (item, path) async {
+        _session ??= await FtpSession.connect(widget.location);
+        await _session!.rename(item.remotePath, path);
+      },
+      editFile: _editRemote,
+      listDirectory: _listRemote,
+      onCreateDirectory: _mkdir,
+      onRename: _rename,
+      onDelete: _delete,
     );
   }
 }

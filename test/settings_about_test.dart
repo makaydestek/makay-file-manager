@@ -34,7 +34,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Hakkında bölümü ayarlar listesinin en üstündedir; kaydırmadan görünür.
+    await tester.scrollUntilVisible(
+      find.text('ℹ️ Hakkında'),
+      600,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
     final about = find.text('Makay Dosya Yöneticisi');
     expect(about, findsOneWidget);
 

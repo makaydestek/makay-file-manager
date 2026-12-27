@@ -66,10 +66,7 @@ Future<void> main() async {
   runZonedGuarded(
     () {
       runApp(
-        ChangeNotifierProvider.value(
-          value: settings,
-          child: const MakayApp(),
-        ),
+        ChangeNotifierProvider.value(value: settings, child: const MakayApp()),
       );
     },
     (error, stack) {
@@ -263,10 +260,10 @@ class _MakayAppState extends State<MakayApp> with WidgetsBindingObserver {
     return DynamicColorBuilder(
       // Not: dynamic_color paketi kendi ColorScheme tipini döndürür; tip
       // çakışmasını önlemek için yalnız seed rengi alınır.
-      builder: (lightDynamic, darkDynamic) => _app(
-        settings,
-        (light: lightDynamic?.primary, dark: darkDynamic?.primary),
-      ),
+      builder: (lightDynamic, darkDynamic) => _app(settings, (
+        light: lightDynamic?.primary,
+        dark: darkDynamic?.primary,
+      )),
     );
   }
 
@@ -290,9 +287,7 @@ class _MakayAppState extends State<MakayApp> with WidgetsBindingObserver {
       themeMode: settings.themeMode,
       // Cihaz dili destekliyse (tr/en) o kullanılır; aksi halde Türkçe.
       // Sabit `Locale('tr')` sistem dilini yok sayıyordu.
-      locale: settings.localeCode == null
-          ? null
-          : Locale(settings.localeCode!),
+      locale: settings.localeCode == null ? null : Locale(settings.localeCode!),
       localeResolutionCallback: (locale, supported) {
         // Kullanıcı elle dil seçtiyse o dil geçerlidir.
         final forced = settings.localeCode;
@@ -325,8 +320,9 @@ class _MakayAppState extends State<MakayApp> with WidgetsBindingObserver {
           final media = MediaQuery.of(context);
           content = MediaQuery(
             data: media.copyWith(
-              textScaler:
-                  TextScaler.linear(media.textScaler.scale(1.0) * factor),
+              textScaler: TextScaler.linear(
+                media.textScaler.scale(1.0) * factor,
+              ),
             ),
             child: content,
           );
@@ -363,14 +359,20 @@ class _MakayAppState extends State<MakayApp> with WidgetsBindingObserver {
 class _PopRefreshObserver extends NavigatorObserver {
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    // İndirilenler / Yeni Dosyalar gibi ekranlardan dönüşte kartlar
-    // önbellek "taze" diye bayat kalmasın — zorunlu yenile.
-    unawaited(CategorySizeService.refresh(force: true));
+    if (previousRoute?.settings.name == '/') {
+      unawaited(CategorySizeService.refreshApps());
+    }
+    // Dosya işlemleri zaten invalidate ile önbelleği temizler; burada
+    // yalnızca önbellek bayatsa tarama yapılır (her kapanışta tam tarama yok).
+    unawaited(CategorySizeService.refresh());
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    unawaited(CategorySizeService.refresh(force: true));
+    if (previousRoute?.settings.name == '/') {
+      unawaited(CategorySizeService.refreshApps());
+    }
+    unawaited(CategorySizeService.refresh());
   }
 }
 
@@ -400,7 +402,9 @@ class _BrowseLauncher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final category = kHomeCategories.where((c) => c.id == categoryId).firstOrNull;
+    final category = kHomeCategories
+        .where((c) => c.id == categoryId)
+        .firstOrNull;
     // Medya kategorileri (Görüntüler/Videolar/Ses) mobilde MediaStore ile
     // taranır; diğer platformlarda klasik dosya tarayıcısı kullanılır.
     if (MediaService.supported &&
@@ -411,8 +415,10 @@ class _BrowseLauncher extends StatelessWidget {
       );
     }
     return FutureBuilder<String?>(
-      future:
-          _rootFutures.putIfAbsent(categoryId, () => AppPaths.byCategory(categoryId)),
+      future: _rootFutures.putIfAbsent(
+        categoryId,
+        () => AppPaths.byCategory(categoryId),
+      ),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
           return const Scaffold(
@@ -503,6 +509,17 @@ Route<dynamic> _onGenerateRoute(RouteSettings settings) {
       screen = const RecentFilesScreen();
     case '/recycle':
       screen = const RecycleBinScreen();
+    case '/folder':
+      // Klasör işlem menüsünden ("Klasörde aç") doğrudan bir yola gidilir:
+      // arguments: {'path': '/storage/...', 'title': 'Camera'}.
+      final args = settings.arguments;
+      final map = args is Map ? args : const <Object?, Object?>{};
+      final folderPath = map['path'] as String? ?? '';
+      screen = BrowserScreen(
+        title: map['title'] as String? ?? 'Dosyalar',
+        rootPath: folderPath,
+        showRootDrawer: true,
+      );
     case '/usb':
       // Bağlı USB / SD kart birimleri (OTG algılama).
       screen = const UsbStorageScreen();
@@ -518,9 +535,7 @@ Route<dynamic> _onGenerateRoute(RouteSettings settings) {
         final id = name.substring('/browse/'.length);
         screen = _BrowseLauncher(categoryId: id);
       } else {
-        screen = const Scaffold(
-          body: Center(child: Text('Ekran bulunamadı')),
-        );
+        screen = const Scaffold(body: Center(child: Text('Ekran bulunamadı')));
       }
   }
   return MaterialPageRoute(builder: (_) => screen, settings: settings);

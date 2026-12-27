@@ -32,9 +32,9 @@ class _NetworkAccessScreenState extends State<NetworkAccessScreen> {
   bool _showHidden = false;
   bool _readOnly = false;
 
-  /// Paylaşılan kök: 'internal' | 'downloads'
-  /// Varsayılan İndirilenler — Android'de yazma izni daha güvenilir (F-FM tarzı).
-  String _shareRoot = 'downloads';
+  /// Paylaşılan kök: 'internal' | 'downloads'. Varsayılan cihaz belleği;
+  /// kullanıcı isterse erişimi yalnızca İndirilenler ile sınırlandırabilir.
+  String _shareRoot = 'internal';
 
   /// FTP kullanıcısı `admin`; şifre her açılışta üretilen güçlü parola.
   final _username = 'admin';

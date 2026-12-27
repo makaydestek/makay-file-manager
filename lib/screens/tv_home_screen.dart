@@ -38,6 +38,7 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
     final theme = Theme.of(context);
     // Ayar değiştiğinde ızgara anında yeniden kurulur.
     final settings = context.watch<SettingsProvider>();
+    final compactWidth = MediaQuery.sizeOf(context).width < 440;
     final viewStyle = settings.viewStyle;
     // Kullanıcının gizlediği kartlar TV ızgarasına da girmez.
     final categories = kHomeCategories
@@ -48,22 +49,57 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
     return Scaffold(
       drawer: const AppDrawer(),
       appBar: AppBar(
-        title: const Text('Makay Dosya Yöneticisi'),
+        leadingWidth: compactWidth ? 48 : null,
+        titleSpacing: compactWidth ? 8 : null,
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Makay Dosya Yöneticisi',
+            maxLines: 1,
+            softWrap: false,
+            style: compactWidth ? const TextStyle(fontSize: 18) : null,
+          ),
+        ),
         actions: [
-          IconButton(
-            tooltip: 'Kartları göster / gizle',
-            icon: const Icon(Icons.tune_rounded, size: 30),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const HomeCategoriesScreen(),
+          if (compactWidth)
+            PopupMenuButton<String>(
+              onSelected: (value) {
+                switch (value) {
+                  case 'home_categories':
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const HomeCategoriesScreen(),
+                      ),
+                    );
+                  case 'settings':
+                    Navigator.of(context).pushNamed('/settings');
+                }
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'home_categories',
+                  child: Text('Kartları göster / gizle'),
+                ),
+                PopupMenuItem(value: 'settings', child: Text('Ayarlar')),
+              ],
+            )
+          else ...[
+            IconButton(
+              tooltip: 'Kartları göster / gizle',
+              icon: const Icon(Icons.tune_rounded, size: 30),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const HomeCategoriesScreen(),
+                ),
               ),
             ),
-          ),
-          IconButton(
-            tooltip: 'Ayarlar',
-            icon: const Icon(Icons.settings_rounded, size: 30),
-            onPressed: () => Navigator.of(context).pushNamed('/settings'),
-          ),
+            IconButton(
+              tooltip: 'Ayarlar',
+              icon: const Icon(Icons.settings_rounded, size: 30),
+              onPressed: () => Navigator.of(context).pushNamed('/settings'),
+            ),
+          ],
         ],
       ),
       // Görünüm preset'i gradyan zemin çizebilir (bkz. home_screen).

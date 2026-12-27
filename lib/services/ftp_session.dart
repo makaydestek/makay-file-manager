@@ -42,8 +42,9 @@ class FtpSession {
 
   /// Bağlanır, oturumu hazırlar (UTF-8, binary).
   static Future<FtpSession> connect(RemoteLocation loc) async {
-    final user =
-        loc.username.trim().isEmpty ? 'anonymous' : loc.username.trim();
+    final user = loc.username.trim().isEmpty
+        ? 'anonymous'
+        : loc.username.trim();
     final pass = loc.username.trim().isEmpty && loc.password.isEmpty
         ? 'guest@'
         : loc.password;
@@ -142,6 +143,145 @@ class FtpSession {
       return builder.takeBytes();
     });
   }
+
+  Future<void> upload(String remotePath, File source) {
+    return _serialized(() async {
+      final (dir, name) = _split(remotePath);
+      await _cwdTo(dir);
+      await _dataTransferStream('STOR $name', (chunk) {}, upload: source);
+      invalidateCache(dir);
+    });
+  }
+
+  Future<void> uploadStream(String remotePath, Stream<List<int>> source) {
+    return _serialized(() async {
+      final (dir, name) = _split(remotePath);
+      await _cwdTo(dir);
+      await _dataTransferStream('STOR $name', (_) {}, uploadStream: source);
+      invalidateCache(dir);
+    });
+  }
+
+  FtpReadStream openReadStream(String remotePath, {int offset = 0}) =>
+      FtpReadStream._(this, remotePath, offset: offset);
+
+  Future<void> _readToPipe(
+    String path,
+    StreamController<_FtpPipeChunk> pipe,
+    Completer<void> consumerCancelled,
+    int offset,
+  ) async {
+    final (dir, name) = _split(path);
+    try {
+      await _serialized(() async {
+        await _cwdTo(dir);
+        await _dataTransferStream('RETR $name', (bytes) async {
+          final chunk = _FtpPipeChunk(bytes);
+          pipe.add(chunk);
+          await Future.any([
+            chunk.consumed.future,
+            consumerCancelled.future.then<void>((_) {
+              throw StateError('FTP aktarım hedefi akışı durdurdu.');
+            }),
+          ]);
+        }, restartOffset: offset);
+      });
+    } catch (error, stack) {
+      if (!pipe.isClosed && !consumerCancelled.isCompleted) {
+        pipe.addError(error, stack);
+      }
+      rethrow;
+    } finally {
+      if (!pipe.isClosed) await pipe.close();
+    }
+  }
+
+  /// Copies a remote file to another FTP session without a local temp file.
+  /// The bounded one-chunk handoff keeps memory use steady for large files.
+  Future<void> copyTo(
+    FtpSession destination,
+    String sourcePath,
+    String destinationPath,
+  ) async {
+    final consumerCancelled = Completer<void>();
+    final pipe = StreamController<_FtpPipeChunk>(
+      sync: true,
+      onCancel: () {
+        if (!consumerCancelled.isCompleted) consumerCancelled.complete();
+      },
+    );
+    final (sourceDir, sourceName) = _split(sourcePath);
+    final (targetDir, targetName) = _split(destinationPath);
+    final read = _serialized(() async {
+      try {
+        await _cwdTo(sourceDir);
+        await _dataTransferStream('RETR $sourceName', (chunk) async {
+          final pending = _FtpPipeChunk(chunk);
+          pipe.add(pending);
+          await Future.any([
+            pending.consumed.future,
+            consumerCancelled.future.then<void>((_) {
+              throw StateError('FTP kopyalama hedefi aktarımı durdurdu.');
+            }),
+          ]);
+        });
+      } catch (error, stack) {
+        if (!pipe.isClosed && !consumerCancelled.isCompleted) {
+          pipe.addError(error, stack);
+        }
+        rethrow;
+      } finally {
+        if (!pipe.isClosed) await pipe.close();
+      }
+    });
+    final write = destination._serialized(() async {
+      await destination._cwdTo(targetDir);
+      await destination._dataTransferStream(
+        'STOR $targetName',
+        (_) {},
+        uploadChunks: pipe.stream,
+      );
+      destination.invalidateCache(targetDir);
+    });
+    try {
+      await Future.wait([read, write]);
+    } catch (_) {
+      try {
+        await destination.delete(destinationPath, isDir: false);
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<void> mkdir(String path) => _simplePathCommand('MKD', path);
+  Future<void> delete(String path, {required bool isDir}) =>
+      _simplePathCommand(isDir ? 'RMD' : 'DELE', path);
+
+  Future<void> rename(String from, String to) {
+    return _serialized(() async {
+      final first = await _command('RNFR ${_normalizePath(from)}');
+      if (first.code < 300 || first.code >= 400) {
+        throw FTPConnectException(
+          'Yeniden adlandırma başlatılamadı',
+          first.message,
+        );
+      }
+      final result = await _command('RNTO ${_normalizePath(to)}');
+      if (result.code >= 400) {
+        throw FTPConnectException('Yeniden adlandırılamadı', result.message);
+      }
+      _listCache.clear();
+    });
+  }
+
+  Future<void> _simplePathCommand(String command, String path) =>
+      _serialized(() async {
+        final result = await _command('$command ${_normalizePath(path)}');
+        if (result.code >= 400) {
+          throw FTPConnectException('FTP $command başarısız', result.message);
+        }
+        _listCache.clear();
+      });
 
   Future<void> close() async {
     if (_closed) return;
@@ -297,8 +437,12 @@ class FtpSession {
 
   Future<void> _dataTransferStream(
     String command,
-    void Function(List<int> chunk) onChunk,
-  ) async {
+    FutureOr<void> Function(List<int> chunk) onChunk, {
+    File? upload,
+    Stream<_FtpPipeChunk>? uploadChunks,
+    Stream<List<int>>? uploadStream,
+    int restartOffset = 0,
+  }) async {
     // EPSV dene; olmazsa PASV.
     String dataHost = _peerHost;
     late int dataPort;
@@ -324,15 +468,59 @@ class FtpSession {
       dataPort,
       timeout: const Duration(seconds: 25),
     );
+    _FtpReply? start;
     try {
+      var skipRemaining = 0;
+      if (restartOffset > 0) {
+        final restart = await _command('REST $restartOffset');
+        if (restart.code >= 400) {
+          // Older FTP servers may not implement REST STREAM. Preserve
+          // compatibility by falling back to RETR from byte zero.
+          skipRemaining = restartOffset;
+        }
+      }
       _socket.write('$command\r\n');
       await _socket.flush();
-      final start = await _readReply();
+      start = await _readReply();
       if (start.code != 125 && start.code != 150 && start.code >= 400) {
         throw FTPConnectException('Veri kanalı reddedildi', start.message);
       }
-      await for (final chunk in data) {
-        onChunk(chunk);
+      if (upload != null) {
+        await for (final chunk in upload.openRead()) {
+          data.add(chunk);
+          await data.flush();
+        }
+        await data.flush();
+        await data.close();
+      } else if (uploadChunks != null) {
+        await for (final chunk in uploadChunks) {
+          data.add(chunk.bytes);
+          await data.flush();
+          if (!chunk.consumed.isCompleted) chunk.consumed.complete();
+        }
+        await data.flush();
+        await data.close();
+      } else if (uploadStream != null) {
+        await for (final chunk in uploadStream) {
+          data.add(chunk);
+          await data.flush();
+        }
+        await data.flush();
+        await data.close();
+      } else {
+        await for (final chunk in data) {
+          if (skipRemaining >= chunk.length) {
+            skipRemaining -= chunk.length;
+            continue;
+          }
+          if (skipRemaining > 0) {
+            final remaining = chunk.sublist(skipRemaining);
+            skipRemaining = 0;
+            await onChunk(remaining);
+          } else {
+            await onChunk(chunk);
+          }
+        }
       }
       if (start.code == 125 || start.code == 150) {
         final done = await _readReply();
@@ -340,6 +528,25 @@ class FtpSession {
           throw FTPConnectException('Aktarım hatası', done.message);
         }
       }
+    } catch (_) {
+      // A player commonly cancels the previous range request after a seek.
+      // Drain the FTP completion reply so the persistent control channel is
+      // synchronized before the next REST/RETR pair.
+      data.destroy();
+      // Yalnızca transfer açıldıysa (125/150) tamamlanma yanıtı beklenir.
+      // Hata yanıtında (ör. MLSD → 502) sunucu ikinci yanıt göndermez; orada
+      // beklemek StreamIterator'ı bozar ("Already waiting for next").
+      final opened = start;
+      if (opened != null && (opened.code == 125 || opened.code == 150)) {
+        try {
+          final reply = await _readReply().timeout(const Duration(seconds: 2));
+          // Some servers send 426 and then a final 226 after an aborted RETR.
+          if (reply.code >= 400) {
+            await _readReply().timeout(const Duration(seconds: 2));
+          }
+        } catch (_) {}
+      }
+      rethrow;
     } finally {
       data.destroy();
     }
@@ -354,8 +561,8 @@ class FtpSession {
   String _fixPasvHost(String pasvHost) => _peerHost;
 
   static (String, int) _parsePasv(String message) {
-    final m =
-        RegExp(r'(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)').firstMatch(message);
+    final m = RegExp(r'(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)')
+        .firstMatch(message);
     if (m == null) {
       throw FTPConnectException('PASV yanıtı çözülemedi', message);
     }
@@ -394,9 +601,9 @@ class FtpSession {
             .replaceAll('\r', '');
       }
       if (!await _iterator.moveNext().timeout(
-            const Duration(seconds: 30),
-            onTimeout: () => throw TimeoutException('FTP yanıt zaman aşımı'),
-          )) {
+        const Duration(seconds: 30),
+        onTimeout: () => throw TimeoutException('FTP yanıt zaman aşımı'),
+      )) {
         throw FTPConnectException('FTP bağlantısı kapandı');
       }
       // Tek geçişte ekleme (her okumada tüm tamponun kopyalanmasını önler).
@@ -413,4 +620,41 @@ class _FtpReply {
   _FtpReply(this.code, this.message);
   final int code;
   final String message;
+}
+
+class _FtpPipeChunk {
+  _FtpPipeChunk(this.bytes);
+
+  final List<int> bytes;
+  final Completer<void> consumed = Completer<void>();
+}
+
+class FtpReadStream {
+  FtpReadStream._(FtpSession session, String path, {required int offset})
+    : _consumerCancelled = Completer<void>(),
+      _pipe = StreamController<_FtpPipeChunk>(sync: true) {
+    _pipe.onCancel = () {
+      if (!_consumerCancelled.isCompleted) _consumerCancelled.complete();
+    };
+    done = session._readToPipe(path, _pipe, _consumerCancelled, offset);
+  }
+
+  final StreamController<_FtpPipeChunk> _pipe;
+  final Completer<void> _consumerCancelled;
+  late final Future<void> done;
+
+  Stream<List<int>> get stream async* {
+    try {
+      await for (final chunk in _pipe.stream) {
+        try {
+          yield chunk.bytes;
+        } finally {
+          if (!chunk.consumed.isCompleted) chunk.consumed.complete();
+        }
+      }
+      await done;
+    } finally {
+      if (!_consumerCancelled.isCompleted) _consumerCancelled.complete();
+    }
+  }
 }

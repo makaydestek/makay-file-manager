@@ -84,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     // Ayar değiştiğinde ızgara anında yeniden kurulur (watch → rebuild).
     final settings = context.watch<SettingsProvider>();
+    final compactWidth = MediaQuery.sizeOf(context).width < 440;
     final viewStyle = settings.viewStyle;
     // Kullanıcının gizlediği kartlar ızgaraya hiç girmez.
     final categories = kHomeCategories
@@ -92,15 +93,34 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       drawer: const AppDrawer(),
       appBar: AppBar(
-        title: const Text('Makay Dosya Yöneticisi'),
+        leadingWidth: compactWidth ? 48 : null,
+        titleSpacing: compactWidth ? 8 : null,
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Makay Dosya Yöneticisi',
+            maxLines: 1,
+            softWrap: false,
+            style: compactWidth ? const TextStyle(fontSize: 18) : null,
+          ),
+        ),
         actions: [
           IconButton(
+            padding: compactWidth ? EdgeInsets.zero : const EdgeInsets.all(8),
+            constraints: compactWidth
+                ? const BoxConstraints(minWidth: 40, minHeight: 48)
+                : null,
             icon: const Icon(Icons.search_rounded),
             tooltip: 'Ara',
             // Cihaz geneli arama: dosya + medya + uygulama.
             onPressed: () => Navigator.of(context).pushNamed('/search'),
           ),
           PopupMenuButton<String>(
+            padding: compactWidth ? EdgeInsets.zero : const EdgeInsets.all(8),
+            constraints: compactWidth
+                ? const BoxConstraints(minWidth: 40, minHeight: 48)
+                : null,
             onSelected: (value) {
               switch (value) {
                 case 'settings':

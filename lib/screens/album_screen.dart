@@ -9,8 +9,10 @@ import 'package:share_plus/share_plus.dart';
 import '../models/file_entry.dart';
 import '../services/clipboard_manager.dart';
 import '../services/media_service.dart';
+import '../services/recent_activity_store.dart';
 import '../utils/debug_log.dart';
 import '../utils/formats.dart';
+import '../widgets/app_drawer.dart';
 import '../widgets/tv_focusable.dart';
 import 'image_viewer_screen.dart';
 import 'media_viewer_screen.dart';
@@ -67,6 +69,7 @@ enum _DateFilter {
 }
 
 class _AlbumScreenState extends State<AlbumScreen> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   static const _service = MediaService();
   static const _pageSize = 200;
 
@@ -379,6 +382,16 @@ class _AlbumScreenState extends State<AlbumScreen> {
             logSwallowed('albüm: başlık', e);
           }
         }
+        if (resolved.file != null) {
+          final resolvedPath = resolved.file!.path;
+          final segments = resolved.file!.uri.pathSegments;
+          unawaited(RecentActivityStore.recordFile(
+            resolvedPath,
+            title.isEmpty
+                ? (segments.isEmpty ? resolvedPath : segments.last)
+                : title,
+          ));
+        }
         _hideProgress();
         if (resolved.file == null && resolved.uri == null) {
           messenger.showSnackBar(SnackBar(
@@ -420,6 +433,12 @@ class _AlbumScreenState extends State<AlbumScreen> {
           content: Text('Resim açılamadı: dosyaya erişilemedi'),
         ));
         return;
+      }
+      if (file != null) {
+        unawaited(RecentActivityStore.recordFile(
+          file.path,
+          file.uri.pathSegments.isEmpty ? file.path : file.uri.pathSegments.last,
+        ));
       }
       var title = '';
       try {
@@ -619,6 +638,8 @@ class _AlbumScreenState extends State<AlbumScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      key: _scaffoldKey,
+      drawer: const AppDrawer(),
       appBar: AppBar(
         leading: _selecting
             ? IconButton(
@@ -809,6 +830,11 @@ class _AlbumScreenState extends State<AlbumScreen> {
                     PopupMenuItem(value: 'refresh', child: Text('Yenile')),
                     PopupMenuItem(value: 'settings', child: Text('Ayarlar')),
                   ],
+                ),
+                IconButton(
+                  tooltip: 'Klasörler, favoriler ve geçmiş',
+                  icon: const Icon(Icons.folder_open_rounded),
+                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                 ),
               ],
       ),

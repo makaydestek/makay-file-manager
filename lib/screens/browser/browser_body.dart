@@ -71,6 +71,7 @@ Widget buildBrowserBody({
   required void Function(FileEntry) onOpen,
   required void Function(FileEntry) onToggleSelect,
   required void Function(FileEntry) onRowMenu,
+  required void Function(FileEntry) onRowLongPress,
 }) {
   final datePattern =
       context.select<SettingsProvider, String>((s) => s.datePattern);
@@ -112,6 +113,8 @@ Widget buildBrowserBody({
             countCap: countCap,
             onOpen: onOpen,
             onToggleSelect: onToggleSelect,
+            onRowMenu: onRowMenu,
+            onRowLongPress: onRowLongPress,
           )
         : buildBrowserList(
             context,
@@ -125,12 +128,37 @@ Widget buildBrowserBody({
             onOpen: onOpen,
             onToggleSelect: onToggleSelect,
             onRowMenu: onRowMenu,
+            onRowLongPress: onRowLongPress,
           ),
   );
 }
 
-/// Satır görünümü: ikon + ad + (tarih • boyut); uzun bas → seçim,
-/// sürükle → (tablet) klasör ağacına kopyalama.
+/// Uzun basış eylemi: klasörde F Dosya tarzı alt menü, dosyada seçim.
+///
+/// Klasör satırına/kartına **basılı tutulduğunda** menü açılır (seçim moduna
+/// girmek için satırın "⋮ → Seç"i kullanılır); dosyalar menü kaynağı değildir
+/// ve eskisi gibi seçime girer.
+VoidCallback browserLongPress(
+  FileEntry e, {
+  required bool isDirectory,
+  required bool selecting,
+  required void Function(FileEntry) onToggleSelect,
+  required void Function(FileEntry) onRowLongPress,
+}) {
+  if (isDirectory) {
+    return () {
+      if (selecting) {
+        onToggleSelect(e);
+      } else {
+        onRowLongPress(e);
+      }
+    };
+  }
+  return () => onToggleSelect(e);
+}
+
+/// Satır görünümü: ikon + ad + (tarih • boyut); uzun bas → menü (dosyada
+/// seçim), sürükle → (tablet) klasör ağacına kopyalama.
 Widget buildBrowserList(
   BuildContext context,
   List<FileEntry> visible,
@@ -143,6 +171,7 @@ Widget buildBrowserList(
   required void Function(FileEntry) onOpen,
   required void Function(FileEntry) onToggleSelect,
   required void Function(FileEntry) onRowMenu,
+  required void Function(FileEntry) onRowLongPress,
 }) {
   return ListView.builder(
     itemCount: visible.length,
@@ -197,7 +226,15 @@ Widget buildBrowserList(
                 ],
               ),
         onTap: () => onOpen(e),
-        onLongPress: () => onToggleSelect(e),
+        // Klasörde uzun basış: alt menü (Quick Share / Yer imi / Özellikler /
+        // Ayarlar + dosya işlemleri); dosyalarda ve seçim modunda çoklu seçim.
+        onLongPress: browserLongPress(
+          e,
+          isDirectory: e.isDirectory,
+          selecting: selecting,
+          onToggleSelect: onToggleSelect,
+          onRowLongPress: onRowLongPress,
+        ),
       );
       // TV: satır tek odak hedefi + net halka (F Dosya tarzı).
       final focused = TvFocusable(
@@ -207,27 +244,10 @@ Widget buildBrowserList(
         scale: 1.02,
         child: tile,
       );
-      // Çift panel (tablet): uzun basıp sürükleyerek sol paneldeki
-      // klasör ağacına kopyalanır; seçiliyken sürüklenemez.
-      if (selecting) return focused;
-      return LongPressDraggable<String>(
-        data: e.path,
-        feedback: Material(
-          elevation: 4,
-          borderRadius: BorderRadius.circular(8),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 240),
-            child: ListTile(
-              dense: true,
-              leading: Icon(e.icon, color: e.color, size: 24),
-              title: Text(e.name,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-        ),
-        childWhenDragging: Opacity(opacity: 0.4, child: focused),
-        child: focused,
-      );
+      // Keep the long press available to ListTile so it enters selection mode.
+      // Wrapping this row in LongPressDraggable used to win the same gesture
+      // arena, preventing the copy/move/delete selection actions from appearing.
+      return focused;
     },
   );
 }
@@ -244,6 +264,8 @@ Widget buildBrowserGrid(
   required int countCap,
   required void Function(FileEntry) onOpen,
   required void Function(FileEntry) onToggleSelect,
+  required void Function(FileEntry) onRowMenu,
+  required void Function(FileEntry) onRowLongPress,
 }) {
   final width = MediaQuery.sizeOf(context).width;
   final columns = width > 900 ? 5 : (width > 600 ? 4 : 3);
@@ -266,7 +288,13 @@ Widget buildBrowserGrid(
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: () => onOpen(e),
-          onLongPress: () => onToggleSelect(e),
+          onLongPress: browserLongPress(
+            e,
+            isDirectory: e.isDirectory,
+            selecting: selecting,
+            onToggleSelect: onToggleSelect,
+            onRowLongPress: onRowLongPress,
+          ),
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),

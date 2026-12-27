@@ -139,6 +139,48 @@ abstract class AppLocalizations {
   /// In tr, this message translates to:
   /// **'Vazgeç'**
   String get cancelAction;
+
+  /// No description provided for @aboutHeading.
+  ///
+  /// In tr, this message translates to:
+  /// **'ℹ️ Hakkında'**
+  String get aboutHeading;
+
+  /// No description provided for @aboutVersion.
+  ///
+  /// In tr, this message translates to:
+  /// **'Sürüm: {version}'**
+  String aboutVersion(String version);
+
+  /// No description provided for @aboutDeveloper.
+  ///
+  /// In tr, this message translates to:
+  /// **'Geliştirici'**
+  String get aboutDeveloper;
+
+  /// No description provided for @aboutDescription.
+  ///
+  /// In tr, this message translates to:
+  /// **'Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY tarafından yapılmıştır.'**
+  String get aboutDescription;
+
+  /// No description provided for @aboutCopyright.
+  ///
+  /// In tr, this message translates to:
+  /// **'© 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için hazırlanmıştır.'**
+  String get aboutCopyright;
+
+  /// No description provided for @updateCheckAction.
+  ///
+  /// In tr, this message translates to:
+  /// **'🔄 Güncelleme kontrol et'**
+  String get updateCheckAction;
+
+  /// No description provided for @updateChecking.
+  ///
+  /// In tr, this message translates to:
+  /// **'Kontrol ediliyor…'**
+  String get updateChecking;
 }
 
 class _AppLocalizationsDelegate

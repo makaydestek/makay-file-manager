@@ -343,7 +343,16 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       drawer: const AppDrawer(),
-      appBar: AppBar(title: const Text('Uzak')),
+      appBar: AppBar(
+        title: const Text('Uzak'),
+        actions: [
+          IconButton(
+            tooltip: 'Bulut hesapları',
+            icon: const Icon(Icons.cloud_outlined),
+            onPressed: () => Navigator.of(context).pushNamed('/cloud'),
+          ),
+        ],
+      ),
       floatingActionButton: TvFocusable(
         onActivate: _add,
         child: FloatingActionButton.extended(

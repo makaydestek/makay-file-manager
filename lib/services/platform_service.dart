@@ -9,6 +9,34 @@ import 'package:flutter/services.dart';
 /// sıkıştırmadır ve yüzlerce pakette onlarca saniye sürerdi (Android ana iş
 /// parçacığında ANR'a yol açıyordu). İkon [PlatformService.appIcon] ile tek
 /// tek, satır görünür olduğunda istenir.
+/// Uygulama önbelleği: boyut ve son kullanım (0 = bilinmiyor).
+class AppCacheUsage {
+  const AppCacheUsage({
+    required this.name,
+    required this.packageName,
+    required this.cacheBytes,
+    required this.lastUsed,
+    required this.isSystem,
+  });
+
+  final String name;
+  final String packageName;
+  final int cacheBytes;
+  final DateTime? lastUsed;
+  final bool isSystem;
+
+  factory AppCacheUsage.fromMap(Map<Object?, Object?> map) {
+    final ms = (map['lastUsed'] as num?)?.toInt() ?? 0;
+    return AppCacheUsage(
+      name: (map['name'] as String?) ?? '?',
+      packageName: (map['packageName'] as String?) ?? '',
+      cacheBytes: (map['cacheBytes'] as num?)?.toInt() ?? 0,
+      lastUsed: ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null,
+      isSystem: (map['isSystem'] as bool?) ?? false,
+    );
+  }
+}
+
 class InstalledApp {
   const InstalledApp({
     required this.name,
@@ -212,6 +240,38 @@ class PlatformService {
     }
   }
 
+  /// Opens an installed application's launcher activity by package name.
+  static Future<bool> launchApp(String packageName) async {
+    if (!supported || packageName.isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'launchApp',
+            {'packageName': packageName},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Opens Android's settings page for a specific installed package.
+  static Future<bool> openPackageSettings(String packageName) async {
+    if (!supported || packageName.isEmpty) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openPackageSettings',
+            {'packageName': packageName},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// Tek bir uygulamanın PNG ikonu (tembel yükleme).
   ///
   /// Sonuçlar [iconCache] içinde tutulur: liste kaydırılırken aynı uygulama
@@ -307,6 +367,24 @@ class PlatformService {
       return false;
     } on MissingPluginException {
       return false;
+    }
+  }
+
+  /// Uygulama başına önbellek boyutu ve son kullanım (Kullanım erişimi gerekir;
+  /// izin yoksa boş liste).
+  static Future<List<AppCacheUsage>> appCacheUsage() async {
+    if (!supported) return const [];
+    try {
+      final list = await _channel
+          .invokeListMethod<Map<Object?, Object?>>('getAppCacheUsage');
+      return (list ?? const [])
+          .map(AppCacheUsage.fromMap)
+          .toList(growable: false)
+        ..sort((a, b) => b.cacheBytes.compareTo(a.cacheBytes));
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
     }
   }
 

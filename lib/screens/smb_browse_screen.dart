@@ -1,11 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../models/remote_item.dart';
 import '../services/remote_service.dart';
+import '../services/remote_transfer_service.dart';
 import '../services/smb_client.dart';
+import '../services/smb_media_stream.dart';
+import '../services/local_file_picker.dart';
+import '../services/remote_text_editor.dart';
 import 'remote/remote_browse_scaffold.dart';
 
 /// SMB paylaşımında gezinme (ortak F-FM tarzı uzak tarayıcı).
@@ -28,7 +31,8 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
 
   String get _locationKey => widget.location.secretKey;
 
-  String get _displayPath => '\\\\${widget.location.host}\\'
+  String get _displayPath =>
+      '\\\\${widget.location.host}\\'
       '${widget.location.share.isEmpty ? 'C\$' : widget.location.share}'
       '${_path.isEmpty ? '' : '\\$_path'}';
 
@@ -144,51 +148,21 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
   }
 
   Future<void> _upload() async {
-    final root = Directory('/storage/emulated/0/Download');
-    final fallback = await getApplicationDocumentsDirectory();
-    final dir = root.existsSync() ? root : fallback;
-    final files = dir.listSync().whereType<File>().toList()
-      ..sort((a, b) => b.path.compareTo(a.path));
-    if (!mounted) return;
-    if (files.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Yüklenecek dosya yok: ${dir.path}')),
-      );
-      return;
-    }
-    final picked = await showModalBottomSheet<File>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          children: [
-            const ListTile(
-              title: Text('Yüklenecek dosyayı seçin'),
-              subtitle: Text('İndirilenler / belgeler'),
-            ),
-            for (final f in files.take(40))
-              ListTile(
-                leading: const Icon(Icons.insert_drive_file_rounded),
-                title: Text(
-                  f.path.split(Platform.pathSeparator).last,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () => Navigator.pop(ctx, f),
-              ),
-          ],
-        ),
-      ),
-    );
+    final picked = await pickLocalFile(context);
     if (picked == null || _client == null) return;
+    await _uploadFile(picked);
+  }
+
+  Future<void> _uploadFile(File picked) async {
+    _client ??= await SmbClient.connect(widget.location);
     final name = picked.path.split(Platform.pathSeparator).last;
     final remote = _join(name);
     setState(() => _busy = true);
     try {
       await _client!.upload(remote, picked);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Yüklendi: $name')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Yüklendi: $name')));
       await _connect();
     } on SmbException catch (e) {
       if (mounted) {
@@ -205,8 +179,22 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
     }
   }
 
+  Future<void> _editRemote(RemoteItem item) async => editRemoteText(
+    context,
+    item,
+    download: (f) => _client!.download(item.remotePath, f),
+    upload: (f) async {
+      await _client!.upload(item.remotePath, f);
+      await _connect();
+    },
+  );
+
   Future<void> _rename(RemoteItem item) async {
-    final neu = await _askText('Yeniden adlandır', 'Yeni ad', initial: item.name);
+    final neu = await _askText(
+      'Yeniden adlandır',
+      'Yeni ad',
+      initial: item.name,
+    );
     if (neu == null || neu.trim().isEmpty || neu.trim() == item.name) return;
     final to = _path.isEmpty ? neu.trim() : '$_path\\${neu.trim()}';
     setState(() => _busy = true);
@@ -231,18 +219,20 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
         content: Text('"${item.name}" kalıcı olarak silinsin mi?'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Vazgeç')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Vazgeç'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Sil')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sil'),
+          ),
         ],
       ),
     );
     if (ok != true || _client == null) return;
     setState(() => _busy = true);
     try {
-      await _client!.delete(item.remotePath, isDir: item.isDir);
+      await RemoteTransferService.deleteRemoteItem(widget.location, item);
       if (mounted) await _connect();
     } on SmbException catch (e) {
       if (mounted) {
@@ -252,6 +242,22 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<List<RemoteItem>> _listRemote(String path) async {
+    _client ??= await SmbClient.connect(widget.location);
+    final rows = await _client!.list(path);
+    String join(String n) => path.isEmpty ? n : '$path\\$n';
+    return [
+      for (final e in rows)
+        RemoteItem(
+          name: e.name,
+          remotePath: join(e.name),
+          isDir: e.isDir,
+          size: e.size,
+          modified: e.modified,
+        ),
+    ];
   }
 
   Future<String?> _askText(String title, String label, {String? initial}) {
@@ -271,10 +277,13 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Vazgeç'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, c.text),
-              child: const Text('Tamam')),
+            onPressed: () => Navigator.pop(ctx, c.text),
+            child: const Text('Tamam'),
+          ),
         ],
       ),
     );
@@ -291,6 +300,7 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
           crumbs: _crumbs,
           canGoUp: _path.isNotEmpty,
           locationKey: _locationKey,
+          location: widget.location,
           items: _items,
           loading: _loading,
           error: _error,
@@ -304,36 +314,33 @@ class _SmbBrowseScreenState extends State<SmbBrowseScreen> {
           download: (item, target) =>
               _client!.download(item.remotePath, target),
           fetchBytes: (item) => _client!.downloadBytes(item.remotePath),
-          extraActions: [
-            IconButton(
-              icon: const Icon(Icons.create_new_folder_rounded),
-              tooltip: 'Yeni klasör',
-              onPressed: _busy || _loading || _error != null ? null : _mkdir,
-            ),
-            IconButton(
-              icon: const Icon(Icons.upload_file_rounded),
-              tooltip: 'Dosya yükle',
-              onPressed: _busy || _loading || _error != null ? null : _upload,
-            ),
-          ],
-          extraMenuItems: (ctx, item, close) => [
-            ListTile(
-              leading: const Icon(Icons.drive_file_rename_outline_rounded),
-              title: const Text('Yeniden adlandır'),
-              onTap: () {
-                close();
-                _rename(item);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline_rounded),
-              title: const Text('Sil'),
-              onTap: () {
-                close();
-                _delete(item);
-              },
-            ),
-          ],
+          openVideoDirectly: (item) async {
+            _client ??= await SmbClient.connect(widget.location);
+            await SmbMediaStream.open(
+              context,
+              client: _client!,
+              item: item,
+            );
+          },
+          onUpload: _upload,
+          onUploadFile: _uploadFile,
+          onCopyToPath: (item, path) async {
+            _client ??= await SmbClient.connect(widget.location);
+            await _client!.copyRemote(item.remotePath, path);
+          },
+          onCreateDirectoryAt: (path) async {
+            _client ??= await SmbClient.connect(widget.location);
+            await _client!.mkdir(path);
+          },
+          onMoveToPath: (item, path) async {
+            _client ??= await SmbClient.connect(widget.location);
+            await _client!.rename(item.remotePath, path);
+          },
+          editFile: _editRemote,
+          listDirectory: _listRemote,
+          onCreateDirectory: _mkdir,
+          onRename: _rename,
+          onDelete: _delete,
         ),
         if (_busy)
           const ModalBarrier(dismissible: false, color: Color(0x33000000)),

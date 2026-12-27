@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,11 +6,14 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../models/file_entry.dart';
+import '../../models/remote_item.dart';
 import '../../providers/settings_provider.dart';
 import '../../services/archive_service.dart';
 import '../../services/clipboard_manager.dart';
 import '../../services/file_service.dart';
 import '../../services/recycle_bin_service.dart';
+import '../../services/remote_transfer_service.dart';
+import '../../services/recent_activity_store.dart';
 import '../../services/root_service.dart';
 import '../../services/transfer.dart';
 import '../../services/vault_service.dart';
@@ -37,9 +41,9 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
   /// Seçili öğeleri ZIP olarak yazar; önce hedef klasör sorulur.
   Future<void> compressToZip(List<FileEntry> entries) async {
     if (entries.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sıkıştırılacak öğe seçin')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Sıkıştırılacak öğe seçin')));
       return;
     }
     final dest = await askZipDestination(entries.first.name);
@@ -58,15 +62,15 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-              'Arşiv oluşturuldu: ${outPath.split(Platform.pathSeparator).last}'
-              ' ($count dosya)'),
+            'Arşiv oluşturuldu: ${outPath.split(Platform.pathSeparator).last}'
+            ' ($count dosya)',
+          ),
         ),
       );
     } catch (err) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Arşiv oluşturulamadı: $err')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Arşiv oluşturulamadı: $err')));
     }
   }
 
@@ -77,9 +81,7 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Arşiv konumu'),
-        content: Text(
-          '"$sourceName" için ZIP nereye yazılsın?',
-        ),
+        content: Text('"$sourceName" için ZIP nereye yazılsın?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -113,8 +115,9 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
 
   /// Seçim modundaki tüm öğeleri ZIP'e ekler.
   Future<void> compressSelected() async {
-    final entries =
-        browserEntries.where((e) => browserSelected.contains(e.path)).toList();
+    final entries = browserEntries
+        .where((e) => browserSelected.contains(e.path))
+        .toList();
     await compressToZip(entries);
   }
 
@@ -134,9 +137,8 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       );
     } catch (err) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Kasaya eklenemedi: $err')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Kasaya eklenemedi: $err')));
     }
   }
 
@@ -148,8 +150,9 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Kök (root) erişimi bulunamadı. chmod yalnızca root\'lu '
-              'cihazlarda çalışır.'),
+            'Kök (root) erişimi bulunamadı. chmod yalnızca root\'lu '
+            'cihazlarda çalışır.',
+          ),
         ),
       );
       return;
@@ -160,8 +163,9 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
     } catch (e) {
       logSwallowed('tarayıcı: chmod izin okuma', e);
     }
-    final controller =
-        TextEditingController(text: RootService.parseMode(current) ?? '644');
+    final controller = TextEditingController(
+      text: RootService.parseMode(current) ?? '644',
+    );
     String? mode;
     try {
       mode = await _showChmodDialog(controller, current, e);
@@ -174,17 +178,16 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(ok
-              ? 'İzinler güncellendi: $mode'
-              : 'chmod başarısız oldu'),
+          content: Text(
+            ok ? 'İzinler güncellendi: $mode' : 'chmod başarısız oldu',
+          ),
         ),
       );
       if (ok && mounted) browserReload();
     } catch (err) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Hata: $err')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Hata: $err')));
     }
   }
 
@@ -235,9 +238,9 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
     if (filePath == targetFolder) return;
     final parent = File(filePath).parent.path;
     if (parent == targetFolder) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Dosya zaten bu klasörde')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Dosya zaten bu klasörde')));
       return;
     }
     final name = filePath.split(Platform.pathSeparator).last;
@@ -335,9 +338,9 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
         .map((e) => e.path)
         .toList();
     if (paths.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Paylaşılacak dosya seçin')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Paylaşılacak dosya seçin')));
       return;
     }
     setState(browserSelected.clear);
@@ -356,9 +359,124 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
     if (clipboard.isEmpty) return;
     final target = browserPath;
     final isCut = clipboard.isCut;
-    final entries = List<FileEntry>.of(clipboard.entries);
+    final entries = <FileEntry>[];
+    for (final entry in clipboard.entries) {
+      final sourceParent = File(entry.path).absolute.parent.path;
+      final targetParent = Directory(target).absolute.path;
+      if (isCut && _samePath(sourceParent, targetParent)) continue;
+      final name = await _availableLocalName(entry.name, target);
+      entries.add(
+        FileEntry(
+          name: name,
+          path: entry.path,
+          isDirectory: entry.isDirectory,
+          size: entry.size,
+          modified: entry.modified,
+        ),
+      );
+    }
+    if (entries.isEmpty && !clipboard.hasRemoteItems) {
+      if (isCut) clipboard.clear();
+      return;
+    }
 
-    final total = await browserService.estimate([for (final e in entries) e.path]);
+    if (clipboard.hasRemoteItems && clipboard.remoteLocation != null) {
+      final remoteItems = List.of(clipboard.remoteItems);
+      var totalFiles = 0;
+      var totalBytes = 0;
+      for (final item in remoteItems) {
+        final measure = await RemoteTransferService.measureRemote(
+          clipboard.remoteLocation!,
+          item,
+        );
+        totalFiles += measure.files;
+        totalBytes += measure.bytes;
+      }
+      if (!mounted) return;
+      final location = clipboard.remoteLocation!;
+      late final TransferResult result;
+      try {
+        result = await showTransferProgress(
+          context,
+          title: isCut ? 'Taşınıyor' : 'Kopyalanıyor',
+          action: (onProgress, token) async {
+            var files = 0;
+            var bytes = 0;
+            for (final item in remoteItems) {
+              var name = item.name;
+              var targetPath = '$target${Platform.pathSeparator}$name';
+              var suffix = 1;
+              while (await FileSystemEntity.type(targetPath) !=
+                  FileSystemEntityType.notFound) {
+                final dot = item.name.lastIndexOf('.');
+                final stem = dot > 0 ? item.name.substring(0, dot) : item.name;
+                final extension = dot > 0 ? item.name.substring(dot) : '';
+                name = '$stem (kopya $suffix)$extension';
+                targetPath = '$target${Platform.pathSeparator}$name';
+                suffix++;
+              }
+              final renamed = RemoteItem(
+                name: name,
+                remotePath: item.remotePath,
+                isDir: item.isDir,
+                size: item.size,
+                modified: item.modified,
+              );
+              final itemResult = await RemoteTransferService.copyRemoteToLocal(
+                source: location,
+                item: renamed,
+                targetDirectory: target,
+                move: isCut,
+                cancelToken: token,
+                onProgress: (progress) => onProgress(
+                  TransferProgress(
+                    phase: progress.phase,
+                    doneFiles: files + progress.doneFiles,
+                    totalFiles: totalFiles,
+                    doneBytes: bytes + progress.doneBytes,
+                    totalBytes: totalBytes,
+                    currentPath: progress.currentPath,
+                  ),
+                ),
+              );
+              files += itemResult.files;
+              bytes += itemResult.bytes;
+            }
+            return TransferResult(files: files, bytes: bytes, cancelled: false);
+          },
+        );
+      } on TransferCancelled {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('İşlem iptal edildi')));
+          browserReload();
+        }
+        return;
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('Yapıştırılamadı: $error')));
+        }
+        return;
+      }
+      if (isCut) clipboard.clear();
+      if (!mounted) return;
+      markHighlighted([
+        for (final item in remoteItems)
+          '$target${Platform.pathSeparator}${item.name}',
+      ]);
+      await browserReload();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Yapıştırıldı: ${result.files} dosya')),
+      );
+      return;
+    }
+
+    final total = await browserService.estimate([
+      for (final e in entries) e.path,
+    ]);
     if (!mounted) return;
 
     var doneFiles = 0;
@@ -380,25 +498,21 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       );
     } on TransferCancelled {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('İşlem iptal edildi')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('İşlem iptal edildi')));
       browserReload();
       return;
     } catch (err) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Yapıştırılamadı: $err')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Yapıştırılamadı: $err')));
       return;
     }
 
     if (isCut) clipboard.clear();
     if (mounted) {
       final sep = Platform.pathSeparator;
-      markHighlighted([
-        for (final e in entries) '$target$sep${e.name}',
-      ]);
+      markHighlighted([for (final e in entries) '$target$sep${e.name}']);
       await browserReload();
       if (!mounted) return;
       final warning = pasteResult.warning;
@@ -416,6 +530,27 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       );
     }
   }
+
+  Future<String> _availableLocalName(String name, String target) async {
+    bool exists(String candidate) =>
+        FileSystemEntity.typeSync(
+          '$target${Platform.pathSeparator}$candidate',
+        ) !=
+        FileSystemEntityType.notFound;
+    if (!exists(name)) return name;
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final extension = dot > 0 ? name.substring(dot) : '';
+    for (var suffix = 1; suffix < 10000; suffix++) {
+      final candidate = '$stem (kopya $suffix)$extension';
+      if (!exists(candidate)) return candidate;
+    }
+    throw StateError('Hedefte benzersiz dosya adı üretilemedi.');
+  }
+
+  bool _samePath(String first, String second) =>
+      first.replaceAll('\\', '/').toLowerCase() ==
+      second.replaceAll('\\', '/').toLowerCase();
 
   /// Panodaki her öğeyi sırayla taşır/kopyalar ve genel toplamı raporlar.
   Future<TransferResult> pasteAll({
@@ -436,27 +571,31 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
               entry,
               target,
               cancelToken: token,
-              onProgress: (p) => onProgress(TransferProgress(
-                phase: p.phase,
-                doneFiles: files + p.doneFiles,
-                doneBytes: bytes + p.doneBytes,
-                totalFiles: total.files,
-                totalBytes: total.bytes,
-                currentPath: p.currentPath,
-              )),
+              onProgress: (p) => onProgress(
+                TransferProgress(
+                  phase: p.phase,
+                  doneFiles: files + p.doneFiles,
+                  doneBytes: bytes + p.doneBytes,
+                  totalFiles: total.files,
+                  totalBytes: total.bytes,
+                  currentPath: p.currentPath,
+                ),
+              ),
             )
           : await browserService.copyEntry(
               entry,
               target,
               cancelToken: token,
-              onProgress: (p) => onProgress(TransferProgress(
-                phase: p.phase,
-                doneFiles: files + p.doneFiles,
-                doneBytes: bytes + p.doneBytes,
-                totalFiles: total.files,
-                totalBytes: total.bytes,
-                currentPath: p.currentPath,
-              )),
+              onProgress: (p) => onProgress(
+                TransferProgress(
+                  phase: p.phase,
+                  doneFiles: files + p.doneFiles,
+                  doneBytes: bytes + p.doneBytes,
+                  totalFiles: total.files,
+                  totalBytes: total.bytes,
+                  currentPath: p.currentPath,
+                ),
+              ),
             );
       files += result.files;
       bytes += result.bytes;
@@ -465,13 +604,15 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       }
       onStep(files);
       // Öğe bitimi: çubuk öğeler arası boşlukta da ilerlesin.
-      onProgress(TransferProgress(
-        phase: TransferPhase.copying,
-        doneFiles: files,
-        doneBytes: bytes,
-        totalFiles: total.files,
-        totalBytes: total.bytes,
-      ));
+      onProgress(
+        TransferProgress(
+          phase: TransferPhase.copying,
+          doneFiles: files,
+          doneBytes: bytes,
+          totalFiles: total.files,
+          totalBytes: total.bytes,
+        ),
+      );
     }
     return TransferResult(
       files: files,
@@ -482,8 +623,9 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
   }
 
   /// Seçili/verilen öğeleri siler: geri dönüşüm kutusu ya da kalıcı.
-  Future<void> deleteSelected() async =>
-      deleteEntries(browserEntries.where((e) => browserSelected.contains(e.path)));
+  Future<void> deleteSelected() async => deleteEntries(
+    browserEntries.where((e) => browserSelected.contains(e.path)),
+  );
 
   Future<void> deleteEntries(Iterable<FileEntry> targets) async {
     final entries = targets.toList(growable: false);
@@ -493,7 +635,8 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
     final useBin = settings.recycleBinDefault;
     var confirmed = !settings.recycleBinConfirm;
     if (!confirmed) {
-      confirmed = await showDialog<bool>(
+      confirmed =
+          await showDialog<bool>(
             context: context,
             builder: (context) => AlertDialog(
               title: Text(useBin ? 'Geri dönüşüm kutusuna taşı' : 'Kalıcı sil'),
@@ -568,6 +711,13 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
   /// Seçimi panoya alır ve kullanıcıyı "Yapıştır"a yönlendirir.
   void copySelectionToClipboard(List<FileEntry> entries, {required bool cut}) {
     if (entries.isEmpty) return;
+    for (final entry in entries) {
+      if (entry.isDirectory) {
+        unawaited(RecentActivityStore.recordFolder(entry.path, entry.name));
+      } else {
+        unawaited(RecentActivityStore.recordFile(entry.path, entry.name));
+      }
+    }
     if (cut) {
       ClipboardManager.instance.cut(entries);
     } else {
@@ -667,15 +817,42 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
       markHighlighted([created]);
       if (!mounted) return;
       browserReload();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Klasör oluşturuldu: $name')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Klasör oluşturuldu: $name')));
     } catch (err) {
       logSwallowed('tarayıcı: klasör oluşturma', err);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Klasör oluşturulamadı: $err'),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+    }
+  }
+
+  /// Yeniden adlandırma (ad önceden sorulmuş): liste tazelenir.
+  ///
+  /// Klasör işlem menüsünün ("Yeniden adlandır") yolu; diyaloğu menü kendisi
+  /// gösterdiği için [rename]den ayrıdır ve aynı hata mesajlarını kullanır.
+  Future<void> renameTo(FileEntry e, String newName) async {
+    if (newName.isEmpty || newName == e.name) return;
+    try {
+      await browserService.rename(e.path, newName);
+      if (!mounted) return;
+      await browserReload();
+      if (!mounted) return;
+      markHighlighted(['${Directory(e.path).parent.path}'
+          '${Platform.pathSeparator}$newName']);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('"$newName" olarak yeniden adlandırıldı')),
+      );
+    } catch (err) {
+      logSwallowed('tarayıcı: yeniden adlandırma', err);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Yeniden adlandırılamadı: $err'),
           backgroundColor: Theme.of(context).colorScheme.error,
         ),
       );
@@ -702,7 +879,8 @@ mixin BrowserFileActions<W extends StatefulWidget> on State<W> {
             Text('Tür: ${e.kind.name}'),
             Text('Boyut: ${folderSize ?? Formats.size(e.size)}'),
             Text(
-                'Değiştirilme: ${Formats.date(e.modified, pattern: datePattern)}'),
+              'Değiştirilme: ${Formats.date(e.modified, pattern: datePattern)}',
+            ),
             if (permissionText(e.path) != null)
               Text('İzinler: ${permissionText(e.path)}'),
             const SizedBox(height: 8),

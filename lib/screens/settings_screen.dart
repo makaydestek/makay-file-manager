@@ -29,34 +29,11 @@ class SettingsScreen extends StatelessWidget {
     final tv = TvUi.enabled(context);
     return Scaffold(
       drawer: const AppDrawer(),
-      appBar: AppBar(
-          title: Text(AppLocalizations.of(context).settingsTitle)),
+      appBar: AppBar(title: Text(AppLocalizations.of(context).settingsTitle)),
       body: SafeArea(
         child: ListView(
           padding: EdgeInsets.only(bottom: tv ? 72 : 24),
           children: [
-            // TV'de listenin sonu overscan/odak yüzünden kaybolmasın diye
-            // güncelleme + Hakkında en üste alındı.
-            _sectionHeader(context, 'Uygulama'),
-            _UpdateCheckTile(autofocus: tv),
-            const SizedBox(height: 8),
-            _tvItem(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Text(
-                  'ℹ️ Hakkında',
-                  style: theme.textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-              ),
-            ),
-            _tvItem(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _aboutCard(context, theme),
-              ),
-            ),
-            const Divider(),
             _sectionHeader(context, 'Genel Ayarlar'),
             _tvItem(
               onActivate: () => _pickTheme(context, settings),
@@ -124,8 +101,7 @@ class SettingsScreen extends StatelessWidget {
             ),
             _tvItem(
               onActivate: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                    builder: (_) => const HomeCategoriesScreen()),
+                MaterialPageRoute(builder: (_) => const HomeCategoriesScreen()),
               ),
               child: ListTile(
                 title: const Text('Ana ekran kartları'),
@@ -137,17 +113,18 @@ class SettingsScreen extends StatelessWidget {
                 leading: const Icon(Icons.visibility_rounded),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
-                      builder: (_) => const HomeCategoriesScreen()),
+                    builder: (_) => const HomeCategoriesScreen(),
+                  ),
                 ),
               ),
             ),
             _tvItem(
-              onActivate: () =>
-                  settings.dynamicColor = !settings.dynamicColor,
+              onActivate: () => settings.dynamicColor = !settings.dynamicColor,
               child: SwitchListTile(
                 title: const Text('Material You (sistem rengi)'),
                 subtitle: const Text(
-                    'Android 12+ cihazlarda uygulama rengini sistemle eşleştir'),
+                  'Android 12+ cihazlarda uygulama rengini sistemle eşleştir',
+                ),
                 secondary: const Icon(Icons.format_color_fill_rounded),
                 value: settings.dynamicColor,
                 onChanged: (v) => settings.dynamicColor = v,
@@ -178,8 +155,9 @@ class SettingsScreen extends StatelessWidget {
               onActivate: () => Navigator.of(context).pushNamed('/clean'),
               child: ListTile(
                 title: const Text('Temizlik merkezi'),
-                subtitle:
-                    const Text('Öneriler, geçici, mükerrer, büyük dosyalar'),
+                subtitle: const Text(
+                  'Öneriler, geçici, mükerrer, büyük dosyalar',
+                ),
                 leading: const Icon(Icons.cleaning_services_rounded),
                 onTap: () => Navigator.of(context).pushNamed('/clean'),
               ),
@@ -194,8 +172,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             _tvItem(
-              onActivate: () =>
-                  Navigator.of(context).pushNamed('/duplicates'),
+              onActivate: () => Navigator.of(context).pushNamed('/duplicates'),
               child: ListTile(
                 title: const Text('Mükerrer dosyalar'),
                 subtitle: const Text('Aynı içeriğe sahip kopyaları bul'),
@@ -207,8 +184,7 @@ class SettingsScreen extends StatelessWidget {
               onActivate: () => Navigator.of(context).pushNamed('/privacy'),
               child: ListTile(
                 title: const Text('Gizlilik ve ilkeler'),
-                subtitle:
-                    const Text('Reklam yok • Veri toplanmaz • Ücretsiz'),
+                subtitle: const Text('Reklam yok • Veri toplanmaz • Ücretsiz'),
                 leading: const Icon(Icons.privacy_tip_rounded),
                 onTap: () => Navigator.of(context).pushNamed('/privacy'),
               ),
@@ -255,17 +231,14 @@ class SettingsScreen extends StatelessWidget {
             ),
             _tvItem(
               onActivate: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                    builder: (_) => const PermissionsScreen()),
+                MaterialPageRoute(builder: (_) => const PermissionsScreen()),
               ),
               child: ListTile(
                 title: const Text('İzinler'),
-                subtitle:
-                    const Text('Tüm erişim izinlerini gör ve değiştir'),
+                subtitle: const Text('Tüm erişim izinlerini gör ve değiştir'),
                 leading: const Icon(Icons.shield_rounded),
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                      builder: (_) => const PermissionsScreen()),
+                  MaterialPageRoute(builder: (_) => const PermissionsScreen()),
                 ),
               ),
             ),
@@ -277,7 +250,8 @@ class SettingsScreen extends StatelessWidget {
               child: ListTile(
                 title: const Text('Sürüm seçimini göster'),
                 subtitle: const Text(
-                    'Mobil-Tablet / TV seçim ekranı yeniden açılsın'),
+                  'Mobil-Tablet / TV seçim ekranı yeniden açılsın',
+                ),
                 leading: const Icon(Icons.restart_alt_rounded),
                 onTap: () {
                   settings.deviceModeChosen = false;
@@ -296,12 +270,12 @@ class SettingsScreen extends StatelessWidget {
               },
               child: ListTile(
                 title: const Text('Varsayılan uygulamalar'),
-                subtitle:
-                    const Text('Dosya türleri için varsayılan uygulamalar'),
+                subtitle: const Text(
+                  'Dosya türleri için varsayılan uygulamalar',
+                ),
                 leading: const Icon(Icons.open_in_new_rounded),
                 onTap: () async {
-                  final ok =
-                      await PlatformService.openDefaultAppsSettings();
+                  final ok = await PlatformService.openDefaultAppsSettings();
                   if (!ok && context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('Ayarlar açılamadı')),
@@ -311,14 +285,12 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             _tvItem(
-              onActivate: () =>
-                  Navigator.of(context).pushNamed('/apps/system'),
+              onActivate: () => Navigator.of(context).pushNamed('/apps/system'),
               child: ListTile(
                 title: const Text('Dahili uygulamalar'),
                 subtitle: const Text('Cihazla gelen (sistem) uygulamalar'),
                 leading: const Icon(Icons.apps_rounded),
-                onTap: () =>
-                    Navigator.of(context).pushNamed('/apps/system'),
+                onTap: () => Navigator.of(context).pushNamed('/apps/system'),
               ),
             ),
             const Divider(),
@@ -336,8 +308,9 @@ class SettingsScreen extends StatelessWidget {
               onActivate: () => _pickDateFormat(context, settings),
               child: ListTile(
                 title: const Text('Tarih biçimi'),
-                subtitle: Text(Formats.date(DateTime.now(),
-                    pattern: settings.datePattern)),
+                subtitle: Text(
+                  Formats.date(DateTime.now(), pattern: settings.datePattern),
+                ),
                 leading: const Icon(Icons.event_rounded),
                 onTap: () => _pickDateFormat(context, settings),
               ),
@@ -378,13 +351,16 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             const Divider(),
+            _UpdateCheckTile(),
+            const Divider(),
             _sectionHeader(context, 'Bildirim ayarları'),
             _tvItem(
               onActivate: () => _pickWarnPercent(context, settings),
               child: ListTile(
                 title: const Text('Bellek dolu'),
                 subtitle: Text(
-                    'Depolama alanı %${settings.storageWarnPercent} dolu olduğunda göster'),
+                  'Depolama alanı %${settings.storageWarnPercent} dolu olduğunda göster',
+                ),
                 leading: const Icon(Icons.notifications_active_rounded),
                 onTap: () => _pickWarnPercent(context, settings),
               ),
@@ -392,8 +368,7 @@ class SettingsScreen extends StatelessWidget {
             const Divider(),
             _sectionHeader(context, 'Gelişmiş Ayarlar'),
             _tvItem(
-              onActivate: () =>
-                  settings.showNavIcon = !settings.showNavIcon,
+              onActivate: () => settings.showNavIcon = !settings.showNavIcon,
               child: SwitchListTile(
                 title: const Text('Nav icon simgesini (≡) her zaman göster'),
                 value: settings.showNavIcon,
@@ -424,30 +399,31 @@ class SettingsScreen extends StatelessWidget {
                   settings.showBookmarkMenu = !settings.showBookmarkMenu,
               child: SwitchListTile(
                 title: const Text('Yer imine ekle'),
-                subtitle:
-                    const Text('Klasör satır menüsünde yer imi seçeneği'),
+                subtitle: const Text('Klasör satır menüsünde yer imi seçeneği'),
                 value: settings.showBookmarkMenu,
                 onChanged: (v) => settings.showBookmarkMenu = v,
               ),
             ),
             _tvItem(
-              onActivate: () => settings.showAddToHomeMenu =
-                  !settings.showAddToHomeMenu,
+              onActivate: () =>
+                  settings.showAddToHomeMenu = !settings.showAddToHomeMenu,
               child: SwitchListTile(
                 title: const Text('Ana ekrana ekle'),
                 subtitle: const Text(
-                    'Klasörü cihaz ana ekranına kısayol olarak ekle'),
+                  'Klasörü cihaz ana ekranına kısayol olarak ekle',
+                ),
                 value: settings.showAddToHomeMenu,
                 onChanged: (v) => settings.showAddToHomeMenu = v,
               ),
             ),
             _tvItem(
-              onActivate: () => settings.showHideToggleMenu =
-                  !settings.showHideToggleMenu,
+              onActivate: () =>
+                  settings.showHideToggleMenu = !settings.showHideToggleMenu,
               child: SwitchListTile(
                 title: const Text('Gizli dosya anahtarı'),
                 subtitle: const Text(
-                    'Tarayıcı menüsünde gizli dosyaları göster/gizle'),
+                  'Tarayıcı menüsünde gizli dosyaları göster/gizle',
+                ),
                 value: settings.showHideToggleMenu,
                 onChanged: (v) => settings.showHideToggleMenu = v,
               ),
@@ -457,8 +433,7 @@ class SettingsScreen extends StatelessWidget {
                   settings.showOpenWithMenu = !settings.showOpenWithMenu,
               child: SwitchListTile(
                 title: const Text('Farklı aç'),
-                subtitle:
-                    const Text('Dosyayı başka uygulamayla açma seçeneği'),
+                subtitle: const Text('Dosyayı başka uygulamayla açma seçeneği'),
                 value: settings.showOpenWithMenu,
                 onChanged: (v) => settings.showOpenWithMenu = v,
               ),
@@ -468,10 +443,27 @@ class SettingsScreen extends StatelessWidget {
                   settings.showHiddenFiles = !settings.showHiddenFiles,
               child: SwitchListTile(
                 title: const Text('Gizli dosyaları göster'),
-                subtitle:
-                    const Text('Nokta ile başlayan dosya ve klasörler'),
+                subtitle: const Text('Nokta ile başlayan dosya ve klasörler'),
                 value: settings.showHiddenFiles,
                 onChanged: (v) => settings.showHiddenFiles = v,
+              ),
+            ),
+            const Divider(),
+            _tvItem(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(
+                  AppLocalizations.of(context).aboutHeading,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+            _tvItem(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _aboutCard(context, theme),
               ),
             ),
             const SizedBox(height: 24),
@@ -495,15 +487,15 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Widget _sectionHeader(BuildContext context, String title) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-        child: Text(
-          title,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: Theme.of(context).colorScheme.primary,
-                fontWeight: FontWeight.bold,
-              ),
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+    child: Text(
+      title,
+      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontWeight: FontWeight.bold,
+      ),
+    ),
+  );
 
   /// Paket bilgisi süreç ömründe bir kez okunur. `build` içinde her seferinde
   /// `PackageInfo.fromPlatform()` çağrılırsa her ayar değişiminde platform
@@ -512,65 +504,65 @@ class SettingsScreen extends StatelessWidget {
 
   /// Makay Cleaner ile birebir Hakkında kartı.
   static Widget _aboutCard(BuildContext context, ThemeData theme) => Card(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        elevation: 2,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: FutureBuilder<PackageInfo>(
-            future: _packageInfo,
-            builder: (context, snapshot) => Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Makay Dosya Yöneticisi',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Sürüm: ${snapshot.hasData ? snapshot.data!.version : '…'}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Divider(height: 1),
-                const SizedBox(height: 12),
-                Text(
-                  'Geliştirici',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY '
-                  'tarafından yapılmıştır.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Divider(height: 1),
-                const SizedBox(height: 12),
-                Text(
-                  '© 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için '
-                  'hazırlanmıştır.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    elevation: 2,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: FutureBuilder<PackageInfo>(
+        future: _packageInfo,
+        builder: (context, snapshot) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Makay Dosya Yöneticisi',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(
+              AppLocalizations.of(context)
+                  .aboutVersion(snapshot.data?.version ?? '…'),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 12),
+            Text(
+              AppLocalizations.of(context).aboutDeveloper,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              AppLocalizations.of(context).aboutDescription,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 12),
+            Text(
+              AppLocalizations.of(context).aboutCopyright,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ),
-      );
-
+      ),
+    ),
+  );
 
   /// Görünüm (görsel preset) seçimi: yazı, ikon, köşe ve arka plan birlikte.
   static Future<void> _pickAppearance(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final appearance = await showAppearanceDialog(
       context,
       selected: settings.appearance,
@@ -613,7 +605,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Future<void> _pickTheme(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final mode = await showDialog<ThemeMode>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -645,7 +639,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Future<void> _pickUiMode(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     const labels = {
       'auto': 'Otomatik (TV algılanırsa TV arayüzü)',
       'tv': 'TV (kumanda odaklı büyük kartlar)',
@@ -664,10 +660,7 @@ class SettingsScreen extends StatelessWidget {
             child: Column(
               children: [
                 for (final m in labels.entries)
-                  RadioListTile<String>(
-                    title: Text(m.value),
-                    value: m.key,
-                  ),
+                  RadioListTile<String>(title: Text(m.value), value: m.key),
               ],
             ),
           ),
@@ -679,7 +672,9 @@ class SettingsScreen extends StatelessWidget {
 
   /// Arayüz dili: cihaz dili / Türkçe / İngilizce.
   static Future<void> _pickLocale(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final value = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -693,7 +688,9 @@ class SettingsScreen extends StatelessWidget {
             child: const Column(
               children: [
                 RadioListTile<String>(
-                    title: Text('Cihaz dili (otomatik)'), value: 'system'),
+                  title: Text('Cihaz dili (otomatik)'),
+                  value: 'system',
+                ),
                 RadioListTile<String>(title: Text('Türkçe'), value: 'tr'),
                 RadioListTile<String>(title: Text('English'), value: 'en'),
               ],
@@ -707,7 +704,9 @@ class SettingsScreen extends StatelessWidget {
 
   /// Görünüm düzeni seçimi: dikey/yatay sütun sayısı.
   static Future<void> _pickViewStyle(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     const labels = <String, String>{
       'auto': 'Otomatik (cihaz genişliğine göre)',
       'large': 'Büyük kartlar — dikey 2 / yatay 3',
@@ -727,10 +726,7 @@ class SettingsScreen extends StatelessWidget {
             child: Column(
               children: [
                 for (final m in labels.entries)
-                  RadioListTile<String>(
-                    title: Text(m.value),
-                    value: m.key,
-                  ),
+                  RadioListTile<String>(title: Text(m.value), value: m.key),
               ],
             ),
           ),
@@ -741,7 +737,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Future<void> _pickSizeUnit(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     const units = ['B', 'KB', 'MB', 'GB'];
     final unit = await showDialog<String>(
       context: context,
@@ -767,7 +765,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Future<void> _pickDateFormat(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final pattern = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -781,10 +781,7 @@ class SettingsScreen extends StatelessWidget {
             child: Column(
               children: [
                 for (final p in Formats.datePatterns)
-                  RadioListTile<String>(
-                    title: Text(p.label),
-                    value: p.pattern,
-                  ),
+                  RadioListTile<String>(title: Text(p.label), value: p.pattern),
               ],
             ),
           ),
@@ -795,7 +792,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Future<void> _pickWarnPercent(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final value = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -820,7 +819,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Future<void> _pickDualPaneWidth(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final value = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -848,7 +849,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   static Future<void> _pickDropAction(
-      BuildContext context, SettingsProvider settings) async {
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
     final value = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -885,9 +888,7 @@ class SettingsScreen extends StatelessWidget {
 
 /// Makay Cleaner’daki “🔄 Güncelleme kontrol et” satırı.
 class _UpdateCheckTile extends StatefulWidget {
-  const _UpdateCheckTile({this.autofocus = false});
-
-  final bool autofocus;
+  const _UpdateCheckTile();
 
   @override
   State<_UpdateCheckTile> createState() => _UpdateCheckTileState();
@@ -977,7 +978,6 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return TvFocusable(
-      autofocus: widget.autofocus,
       onActivate: _checking ? null : _run,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -988,10 +988,15 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
               onPressed: _checking ? null : _run,
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF1565C0),
-                minimumSize: const Size.fromHeight(52),
+                minimumSize: const Size.fromHeight(56),
               ),
-              child: Text(
-                _checking ? 'Kontrol ediliyor…' : '🔄 Güncelleme kontrol et',
+              child: DefaultTextStyle.merge(
+                style: theme.textTheme.titleMedium,
+                child: Text(
+                  _checking
+                      ? AppLocalizations.of(context).updateChecking
+                      : AppLocalizations.of(context).updateCheckAction,
+                ),
               ),
             ),
             if (_status != null) ...[
@@ -1000,7 +1005,7 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
                 key: _statusKey,
                 child: Text(
                   _status!,
-                  style: theme.textTheme.bodyMedium?.copyWith(
+                  style: theme.textTheme.bodySmall?.copyWith(
                     color: _isError
                         ? theme.colorScheme.error
                         : theme.colorScheme.onSurfaceVariant,
@@ -1064,8 +1069,12 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
     final c1 = TextEditingController();
     final c2 = TextEditingController();
     try {
-      return await _showPinDialog(title: title, confirmLabel: confirmLabel,
-          c1: c1, c2: c2);
+      return await _showPinDialog(
+        title: title,
+        confirmLabel: confirmLabel,
+        c1: c1,
+        c2: c2,
+      );
     } finally {
       c1.dispose();
       c2.dispose();
@@ -1124,7 +1133,8 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
-                        'PIN en az ${AuthService.pinMin} haneli olmalı'),
+                      'PIN en az ${AuthService.pinMin} haneli olmalı',
+                    ),
                   ),
                 );
                 return;
@@ -1156,9 +1166,8 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
           await AuthService.setPin(pin);
         } catch (e) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('$e')),
-            );
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text('$e')));
           }
           return;
         }
@@ -1170,9 +1179,8 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
       if (pin == null) return;
       if (!await AuthService.verifyPin(pin)) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('PIN hatalı')),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('PIN hatalı')));
         }
         return;
       }
@@ -1197,7 +1205,9 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
       children: [
         SwitchListTile(
           title: const Text('Uygulama kilidi'),
-          subtitle: const Text('Açılışta ve arka plandan dönüşte PIN/biyometri'),
+          subtitle: const Text(
+            'Açılışta ve arka plandan dönüşte PIN/biyometri',
+          ),
           secondary: const Icon(Icons.lock_rounded),
           value: _enabled,
           onChanged: _toggleLock,
@@ -1211,9 +1221,8 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
               if (old == null || !mounted) return;
               if (!await AuthService.verifyPin(old)) {
                 if (!mounted) return;
-                ScaffoldMessenger.of(this.context).showSnackBar(
-                  const SnackBar(content: Text('PIN hatalı')),
-                );
+                ScaffoldMessenger.of(this.context)
+                    .showSnackBar(const SnackBar(content: Text('PIN hatalı')));
                 return;
               }
               if (!mounted) return;
@@ -1224,9 +1233,9 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
               if (neu == null || !mounted) return;
               await AuthService.setPin(neu);
               if (!mounted) return;
-              ScaffoldMessenger.of(this.context).showSnackBar(
-                const SnackBar(content: Text('PIN güncellendi')),
-              );
+              ScaffoldMessenger.of(
+                this.context,
+              ).showSnackBar(const SnackBar(content: Text('PIN güncellendi')));
               await _reload();
             },
           ),
@@ -1255,11 +1264,17 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
                         children: [
                           RadioListTile<int>(title: Text('Hemen'), value: 0),
                           RadioListTile<int>(
-                              title: Text('30 saniye'), value: 30),
+                            title: Text('30 saniye'),
+                            value: 30,
+                          ),
                           RadioListTile<int>(
-                              title: Text('1 dakika'), value: 60),
+                            title: Text('1 dakika'),
+                            value: 60,
+                          ),
                           RadioListTile<int>(
-                              title: Text('5 dakika'), value: 300),
+                            title: Text('5 dakika'),
+                            value: 300,
+                          ),
                         ],
                       ),
                     ),
@@ -1274,9 +1289,11 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
           ),
           SwitchListTile(
             title: const Text('Biyometri (uygulama kilidi)'),
-            subtitle: Text(_canBio
-                ? 'Parmak izi / yüz ile kilit aç'
-                : 'Bu cihazda biyometri yok veya kayıtlı değil'),
+            subtitle: Text(
+              _canBio
+                  ? 'Parmak izi / yüz ile kilit aç'
+                  : 'Bu cihazda biyometri yok veya kayıtlı değil',
+            ),
             secondary: const Icon(Icons.fingerprint_rounded),
             value: _bio && _canBio,
             onChanged: !_canBio
@@ -1289,9 +1306,11 @@ class _AppLockSettingsState extends State<_AppLockSettings> {
         ],
         SwitchListTile(
           title: const Text('Biyometri (kasa)'),
-          subtitle: Text(_canBio
-              ? 'Kasa PIN yerine parmak izi / yüz'
-              : 'Bu cihazda biyometri yok veya kayıtlı değil'),
+          subtitle: Text(
+            _canBio
+                ? 'Kasa PIN yerine parmak izi / yüz'
+                : 'Bu cihazda biyometri yok veya kayıtlı değil',
+          ),
           secondary: const Icon(Icons.fingerprint_outlined),
           value: _vaultBio && _canBio,
           onChanged: !_canBio

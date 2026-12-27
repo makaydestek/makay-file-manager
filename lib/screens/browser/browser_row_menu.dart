@@ -126,8 +126,8 @@ void showBrowserRowMenu({
               ),
               title: Text(
                 BookmarkStore.contains(e.path)
-                    ? 'Yer iminden çıkar'
-                    : 'Yer imine ekle',
+                    ? 'Favorilerden çıkar'
+                    : 'Favorilere ekle',
               ),
               onTap: () async {
                 Navigator.pop(context);

@@ -6,5 +6,12 @@
   "networkAccessTitle": "Network access",
   "cloudAdvancedTitle": "Cloud connections",
   "continueAction": "Continue",
-  "cancelAction": "Cancel"
+  "cancelAction": "Cancel",
+  "aboutHeading": "ℹ️ About",
+  "aboutVersion": "Version: {version}",
+  "aboutDeveloper": "Developer",
+  "aboutDescription": "This application was designed and developed by Murat AKAY.",
+  "aboutCopyright": "© 2026 All rights reserved. Prepared for sideload / local distribution.",
+  "updateCheckAction": "🔄 Check for updates",
+  "updateChecking": "Checking…"
 }
