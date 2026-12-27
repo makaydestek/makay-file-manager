@@ -100,6 +100,7 @@ abstract class AppLocalizations {
   String get updateDownload;
   String get updateInstall;
   String get updateSkip;
+  String get updateCheckAction;
   String get aboutTitle;
   String aboutVersion(String version);
   String get aboutDeveloper;

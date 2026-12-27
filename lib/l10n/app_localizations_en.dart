@@ -122,6 +122,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get updateSkip => 'Skip';
   @override
+  String get updateCheckAction => '🔄 Check for updates';
+  @override
   String get aboutTitle => 'ℹ️ About';
   @override
   String aboutVersion(String version) => 'Version: $version';

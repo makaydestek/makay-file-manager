@@ -122,6 +122,8 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get updateSkip => 'Atla';
   @override
+  String get updateCheckAction => '🔄 Güncelleme kontrol et';
+  @override
   String get aboutTitle => 'ℹ️ Hakkında';
   @override
   String aboutVersion(String version) => 'Sürüm: $version';

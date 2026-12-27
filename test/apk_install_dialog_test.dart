@@ -42,8 +42,8 @@ void main() {
 
     // Dosya adı başlıkta görünür (paket bilgisi platforma bağlıdır).
     expect(find.textContaining('uzak_tanitim_v1.apk'), findsWidgets);
-    // Bilgi okunamasa da kurulum mümkün: "Kur" ve "İptal" düğmeleri var.
-    expect(find.text('Kur'), findsOneWidget);
+    // Bilgi okunamasa da kurulum mümkün: "Yükle" ve "İptal" düğmeleri var.
+    expect(find.text('Yükle'), findsOneWidget);
     expect(find.text('İptal'), findsOneWidget);
     // Eski davranış: yalnız "Tamam" ile kapanan bilgi diyaloğu OLMAmALI.
     expect(find.text('Tamam'), findsNothing);
@@ -51,6 +51,6 @@ void main() {
     // İptal diyaloğu kapatır.
     await tester.tap(find.text('İptal'));
     await tester.pumpAndSettle();
-    expect(find.text('Kur'), findsNothing);
+    expect(find.text('Yükle'), findsNothing);
   });
 }
